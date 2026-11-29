@@ -27,9 +27,20 @@ const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const squash = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
 const trimText = (value: string) => value.normalize("NFC").trim();
 
-const NAME = /^\p{L}+(?:[ '’-]\p{L}+)*$/u;
+const NAME = /^\p{L}+(?: \p{L}+)*$/u;
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}$/;
-const digitCount = (value: string) => value.replace(/\D/g, "").length;
+
+/** Validación local del dígito verificador (módulo 10), sin consulta al Registro Civil. */
+export function validEcuadorianCedula(value: string): boolean {
+  if (!/^[0-9]{10}$/.test(value)) return false;
+  const province = Number(value.slice(0, 2));
+  if (!((province >= 1 && province <= 24) || province === 30) || Number(value[2]) > 5) return false;
+  const sum = Array.from(value.slice(0, 9), (digit, index) => {
+    const product = Number(digit) * (index % 2 === 0 ? 2 : 1);
+    return product > 9 ? product - 9 : product;
+  }).reduce((total, digit) => total + digit, 0);
+  return (10 - sum % 10) % 10 === Number(value[9]);
+}
 
 export const RULES = {
   email: {
@@ -38,20 +49,19 @@ export const RULES = {
     allow: /[A-Za-z0-9._%+@-]/,
   },
   personName: {
-    label: "Nombre", min: 2, max: 100, normalize: squash,
-    test: (v) => NAME.test(v), hint: "Solo admite letras, espacios, apóstrofo o guion.",
-    allow: /[\p{L}\p{M} '’-]/u,
+    label: "Nombre", min: 2, max: 50, normalize: squash,
+    test: (v) => NAME.test(v), hint: "Solo admite letras y espacios.",
+    allow: /[\p{L}\p{M} ]/u,
   },
   identifier: {
-    label: "Identificación", max: 13, normalize: (v) => v.trim(),
-    test: (v) => /^(\d{10}|\d{13})$/.test(v), hint: "Solo admite números: 10 dígitos (cédula) o 13 (RUC).",
-    allow: /\d/,
+    label: "Cédula", max: 10, normalize: (v) => v.trim(),
+    test: validEcuadorianCedula, hint: "Escribe una cédula ecuatoriana válida de 10 dígitos; revisa el dígito verificador.",
+    allow: /[0-9]/,
   },
   phone: {
-    label: "Teléfono", max: 20, normalize: squash,
-    test: (v) => /^\+?[\d ()-]+$/.test(v) && digitCount(v) >= 7 && digitCount(v) <= 15,
-    hint: "Solo admite números (7 a 15), con + inicial opcional y espacios, guiones o paréntesis. Ejemplo: +593 99 999 9999.",
-    allow: /[\d+ ()-]/,
+    label: "Teléfono", min: 7, max: 10, normalize: (v) => v.trim(),
+    test: (v) => /^[0-9]{7,10}$/.test(v), hint: "Solo admite números, entre 7 y 10 dígitos, sin espacios ni símbolos.",
+    allow: /[0-9]/,
   },
   roleName: {
     label: "Nombre del rol", min: 2, max: 50, normalize: (v) => v.trim(),
@@ -66,16 +76,17 @@ export const RULES = {
   },
   password: { label: "Contraseña", max: 1024 },
   caseNumber: {
-    label: "Número de caso", min: 3, max: 100, normalize: (v) => v.trim().toUpperCase(),
-    test: (v) => /^[A-Z0-9]+(?:[-/.][A-Z0-9]+)*$/.test(v),
-    hint: "Solo admite letras sin tildes, números y los separadores - / . (sin espacios). Ejemplo: FGE-2026-0001.",
-    allow: /[A-Za-z0-9\-/.]/,
+    label: "Número de caso", min: 3, max: 15, normalize: (v) => v.trim().toUpperCase(),
+    test: (v) => /^[A-Z0-9]+(?:[-][A-Z0-9]+)*$/.test(v),
+    hint: "Solo admite letras sin tildes, números y el separador - (sin espacios). Ejemplo: FGE-2026-0001.",
+    allow: /[A-Za-z0-9-]/,
   },
   caseTitle: {
-    label: "Nombre del caso", min: 3, max: 255, normalize: squash,
-    test: (v) => /\p{L}/u.test(v), hint: "Debe contener texto, no solo números o símbolos.",
+    label: "Nombre del caso", min: 3, max: 50, normalize: squash,
+    test: (v) => /^[\p{L} ]+$/u.test(v), hint: "Solo admite letras y espacios.",
+    allow: /[\p{L}\p{M} ]/u,
   },
-  caseDescription: { label: "Descripción", max: 10000, normalize: trimText },
+  caseDescription: { label: "Descripción", max: 100, normalize: trimText },
   conclusions: {
     label: "Conclusiones del perito", min: 10, max: 20000, normalize: trimText,
     test: (v) => /\p{L}/u.test(v), hint: "Deben contener texto, no solo números o símbolos.",

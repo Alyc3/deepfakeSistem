@@ -11,22 +11,22 @@ const identity = asModule(compile('../src/domain/identity.ts'));
 const { RULES, USER_SCHEMA, CASE_SCHEMA, checkValue, validateFields } = await import(asModule(compile('../src/domain/validation.ts').replaceAll('"./identity"', `"${identity}"`)));
 const ok = (rule, value) => checkValue(rule, value, true).error === undefined;
 
-test('names accept only letters, including accents, ñ, compound names and apostrophes', () => {
-  for (const value of ['María José', 'Núñez', "O'Brien", 'Pérez-Gómez', 'Zoë']) assert.ok(ok(RULES.personName, value), value);
-  for (const value of ['Juan2', 'Ana_', '123', 'Ana  @', 'J']) assert.ok(!ok(RULES.personName, value), value);
+test('names accept only letters, including accents, ñ, compound names', () => {
+  for (const value of ['María José', 'Núñez', 'Zoë', 'A'.repeat(50)]) assert.ok(ok(RULES.personName, value), value);
+  for (const value of ['Juan2', 'Ana_', '123', 'Ana  @', 'J', "O'Brien", 'Pérez-Gómez', 'A'.repeat(51)]) assert.ok(!ok(RULES.personName, value), value);
   assert.equal(checkValue(RULES.personName, '  María   José ').value, 'María José');
 });
 
 test('numeric fields accept only digits', () => {
-  assert.ok(ok(RULES.identifier, '1104567890')); assert.ok(ok(RULES.identifier, '1104567890001'));
-  for (const value of ['110456789A', '11045', 'ABC-123', '110-456-7890']) assert.ok(!ok(RULES.identifier, value), value);
+  assert.ok(ok(RULES.identifier, '1710034065')); assert.ok(ok(RULES.identifier, '0903686962'));
+  for (const value of ['110456789A', '11045', 'ABC-123', '110-456-7890', '1710034066', '0000000000', '1710034065001', '2560000000']) assert.ok(!ok(RULES.identifier, value), value);
   assert.ok(ok(RULES.otpCode, '123 456')); assert.equal(checkValue(RULES.otpCode, '123 456').value, '123456');
   for (const value of ['12a456', '12345', 'abcdef']) assert.ok(!ok(RULES.otpCode, value), value);
 });
 
-test('phones accept digits with optional +, spaces, hyphens or parentheses', () => {
-  for (const value of ['+593 99 999 9999', '0999999999', '(07) 257-1234']) assert.ok(ok(RULES.phone, value), value);
-  for (const value of ['099-ABC-1234', '12345', '+593 99 999 9999 9999 9']) assert.ok(!ok(RULES.phone, value), value);
+test('phones accept only 7 to 10 digits', () => {
+  for (const value of ['0999999999', '072571234', '1234567']) assert.ok(ok(RULES.phone, value), value);
+  for (const value of ['099-ABC-1234', '12345', '+593 99 999 9999', '(07) 257-1234', '09999999999']) assert.ok(!ok(RULES.phone, value), value);
 });
 
 test('emails must have a valid shape and are normalized to lowercase', () => {
@@ -37,7 +37,7 @@ test('emails must have a valid shape and are normalized to lowercase', () => {
 test('case number, title, hash and role name follow their formats', () => {
   assert.equal(checkValue(RULES.caseNumber, ' fge-2026-0001 ').value, 'FGE-2026-0001');
   for (const value of ['FGE 2026', 'FGE--1', 'caso#1', 'Ñ-1']) assert.ok(!ok(RULES.caseNumber, value), value);
-  assert.ok(!ok(RULES.caseTitle, '12345')); assert.ok(ok(RULES.caseTitle, 'Suplantación 2026'));
+  assert.ok(!ok(RULES.caseTitle, '12345')); assert.ok(!ok(RULES.caseTitle, 'Suplantación 2026'));
   assert.ok(ok(RULES.sha256, 'A'.repeat(64))); assert.ok(!ok(RULES.sha256, 'g'.repeat(64))); assert.ok(!ok(RULES.sha256, 'a'.repeat(63)));
   assert.ok(ok(RULES.roleName, 'PERITO_SENIOR')); assert.ok(!ok(RULES.roleName, '1PERITO')); assert.ok(!ok(RULES.roleName, 'PERITO SENIOR'));
   assert.ok(!ok(RULES.conclusions, '1234567890')); assert.ok(!ok(RULES.conclusions, 'corto'));
@@ -75,7 +75,7 @@ test('a user with letters in numeric fields or digits in names never reaches the
   assert.equal(response.status, 400);
   const body = await response.json();
   assert.equal(body.errors.length, 3);
-  assert.ok(body.errors.some((error) => /Identificación/.test(error)));
+  assert.ok(body.errors.some((error) => /Cédula/.test(error)));
   assert.equal(reached('/api/auth/register'), false);
 });
 
@@ -125,4 +125,19 @@ test('the case list forwards only bounded paging and search parameters', async (
   await call('/api/forensics/cases?offset=-5&limit=9999', { headers: { Cookie: cookie } });
   assert.equal(server.calls.filter((entry) => entry.path.startsWith('/api/v1/cases?')).at(-1).path, '/api/v1/cases?offset=0&limit=10');
   assert.equal((await call(`/api/forensics/cases?q=${'x'.repeat(101)}`, { headers: { Cookie: cookie } })).status, 400);
+});
+
+test('case fields enforce hyphens, letters and the description length limit', () => {
+  for (const value of ['FGE/2026', 'FGE.2026', 'FGE_2026']) assert.ok(!ok(RULES.caseNumber, value));
+  assert.ok(ok(RULES.caseTitle, 'Suplantación de identidad'));
+  for (const value of ['Caso 12', 'Caso-prueba', 'Caso!']) assert.ok(!ok(RULES.caseTitle, value));
+  assert.ok(ok(RULES.caseDescription, 'a'.repeat(100)));
+  assert.ok(!ok(RULES.caseDescription, 'a'.repeat(101)));
+});
+
+test('case number and title respect their maximum lengths', () => {
+  assert.ok(ok(RULES.caseNumber, 'A'.repeat(15)));
+  assert.ok(!ok(RULES.caseNumber, 'A'.repeat(16)));
+  assert.ok(ok(RULES.caseTitle, 'Á'.repeat(50)));
+  assert.ok(!ok(RULES.caseTitle, 'Á'.repeat(51)));
 });

@@ -40,8 +40,9 @@ ORANGE = colors.HexColor("#eb4604")      # --hot-orange: manipulación, acento
 AMBER = colors.HexColor("#f77e0d")       # --orange-wheel: indicios
 MOSS = colors.HexColor("#99a57d")        # --moss: autenticidad
 MOSS_TEXT = colors.HexColor("#6c7853")   # moss oscurecido para texto sobre papel
-INK = colors.HexColor("#171614")         # texto principal sobre papel
-MUTED = colors.HexColor("#6f695e")       # texto secundario (legible impreso)
+INK = colors.HexColor("#000000")         # texto principal sobre papel
+MUTED = INK                            # textos secundarios también en negro
+ADVISORY = colors.HexColor("#6f695e")    # color gráfico de barras orientativas
 RULE = colors.HexColor("#dcd8cf")        # filetes
 TINT = colors.HexColor("#f6f4ef")        # paneles
 
@@ -93,11 +94,11 @@ _register_fonts()
 
 
 def _style(name: str, font: str, size: float, color=INK, leading: float | None = None, **extra) -> ParagraphStyle:
-    return ParagraphStyle(name, fontName=FONT[font], fontSize=size, leading=leading or size * 1.35, textColor=color, **extra)
+    return ParagraphStyle(name, fontName=FONT[font], fontSize=size + 0.8, leading=(leading + 1.2) if leading else (size + 0.8) * 1.35, textColor=color, **extra)
 
 
 S = {
-    "eyebrow": _style("eyebrow", "mono_medium", 7.5, ORANGE, 10),
+    "eyebrow": _style("eyebrow", "mono_medium", 7.5, INK, 10),
     "title": _style("title", "display", 19, INK, 23),
     "meta": _style("meta", "mono", 7.5, MUTED, 10),
     "body": _style("body", "body", 9, INK, 13),
@@ -183,9 +184,9 @@ class SectionTitle(Flowable):
     def draw(self):
         c = self.canv
         c.setFont(FONT["mono_medium"], 8)
-        c.setFillColor(ORANGE)
+        c.setFillColor(INK)
         c.drawString(0, 3.2 * mm, f"{self.number:02d}")
-        c.setFont(FONT["display"], 11.5)
+        c.setFont(FONT["display"], 12.3)
         c.setFillColor(INK)
         c.drawString(8 * mm, 3 * mm, self.title)
         c.setStrokeColor(RULE)
@@ -212,7 +213,7 @@ class ScoreBar(Flowable):
         c.setLineWidth(0.4)
         c.rect(0, 0, self.width, self.height, fill=1, stroke=1)
         if self.value > 0:
-            c.setFillColor(MUTED if self.muted else _risk_color(self.value))
+            c.setFillColor(ADVISORY if self.muted else _risk_color(self.value))
             c.rect(0, 0, self.width * self.value, self.height, fill=1, stroke=0)
         c.setStrokeColor(MUTED)
         c.setLineWidth(0.5)
@@ -267,7 +268,7 @@ def _canvas_factory(footer_left: str):
             total = len(self._pages)
             for state in self._pages:
                 self.__dict__.update(state)
-                self.setFont(FONT["mono"], 6.8)
+                self.setFont(FONT["mono"], 7.6)
                 self.setFillColor(MUTED)
                 self.setStrokeColor(RULE)
                 self.setLineWidth(0.5)
@@ -329,6 +330,44 @@ def _band(c: pdfcanvas.Canvas, *, first: bool, report_id: str, issued: str) -> N
     c.restoreState()
 
 
+def _watermark(c: pdfcanvas.Canvas, *, draft: bool) -> None:
+    """Se pinta al final de la página para que los paneles no oculten el sello."""
+    if not draft:
+        return
+    c.saveState()
+    c.setFillColor(ORANGE)
+    c.setFillAlpha(0.18)
+    c.translate(PAGE_W / 2, PAGE_H / 2)
+    c.rotate(35)
+    c.setFont(FONT["display"], 64)
+    c.drawCentredString(0, 0, "BORRADOR")
+    c.restoreState()
+
+
+def _heatmap_legend() -> list[Flowable]:
+    rows = [[Paragraph("COLOR", S["th"]), Paragraph("SIGNIFICADO EN EL MAPA DE CALOR", S["th"])]]
+    entries = [
+        ("Verde", 0.0, "Intensidad baja de la señal del detector."),
+        ("Amarillo", 0.4, "Intensidad intermedia de la señal."),
+        ("Naranja", 0.7, "Intensidad elevada de la señal."),
+        ("Rojo", 1.0, "Intensidad máxima de la señal representada."),
+    ]
+    for label, _, meaning in entries:
+        rows.append([Paragraph(label, S["value"]), Paragraph(meaning, S["body"])])
+    table = Table(rows, colWidths=[32 * mm, CONTENT_W - 32 * mm], repeatRows=1)
+    commands = [("BACKGROUND", (0, 0), (-1, 0), RULE),
+                ("GRID", (0, 0), (-1, -1), 0.5, INK),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]
+    for row, (_, signal, _) in enumerate(entries, 1):
+        commands.append(("BACKGROUND", (0, row), (0, row), _risk_color(signal)))
+    table.setStyle(TableStyle(commands))
+    return [table, Spacer(1, 2 * mm),
+            Paragraph("Los colores expresan intensidad de la señal; por sí solos no prueban manipulación. "
+                      "El recuadro naranja delimita el rostro analizado.", S["small"]), Spacer(1, 4 * mm)]
+
+
 # ---------- Secciones ----------
 def _kv_table(rows: list[tuple[str, Any]], value_style: str = "value") -> Table:
     data = [[Paragraph(label.upper(), S["label"]), value if isinstance(value, Flowable) else Paragraph(_text(value), S[value_style])]
@@ -346,7 +385,7 @@ def _kv_table(rows: list[tuple[str, Any]], value_style: str = "value") -> Table:
 def _verdict_panel(result: dict) -> list[Flowable]:
     label, color, description = _verdict(result)
     left = [Paragraph("RESULTADO DEL ANÁLISIS", S["label"]), Spacer(1, 1.5 * mm),
-            Paragraph(f'<font color="{_hex(color)}">{escape(label)}</font>', _style("verdict", "display", 22, INK, 25)),
+            Paragraph(escape(label), _style("verdict", "display", 22, INK, 25)),
             Spacer(1, 2 * mm), Paragraph(escape(description), S["body_muted"])]
     metrics = [("CONFIANZA", f"{result.get('confidence')} %" if result.get("confidence") is not None else "—"),
                ("FOTOGRAMAS", result.get("frames_analyzed", 1)), ("ROSTROS", result.get("faces_detected", 0)),
@@ -391,7 +430,7 @@ def _models_table(models: dict, decisive=None) -> Table:
             detail = VIDEO_DETAILS.get(key, detail) if key in decisive else f"{detail} · orientativo"
         advisory = bool(decisive) and key not in decisive
         plain = S["body_muted"] if advisory else S["td"]
-        label = Paragraph(escape(name), _style("winner", "display_medium", 8.5, ORANGE, 10.5)) if key == winner \
+        label = Paragraph(escape(name), _style("winner", "display_medium", 8.5, INK, 10.5)) if key == winner \
             else Paragraph(escape(name), plain)
         rows.append([label, Paragraph(escape(detail), S["body_muted"]),
                      ScoreBar(score, 42 * mm, muted=advisory),
@@ -438,10 +477,10 @@ def _frames_grid(explanation: dict, swap_only: bool = False) -> list[Flowable]:
         box_w = cell_w - 1 * mm
         box_h = box_w * 9 / 16  # proporción del video: la lámina llena el recuadro sin franjas
         picture: Flowable = _fit(raw, box_w, box_h) if raw else \
-            Paragraph("Lámina no disponible", _style("na", "mono", 6.5, BAND_DIM, 9, alignment=1))
+            Paragraph("Lámina no disponible", _style("na", "mono", 6.5, INK, 9, alignment=1))
         holder = Table([[picture]], colWidths=[box_w], rowHeights=[box_h])
         holder.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                                    ("BACKGROUND", (0, 0), (-1, -1), BAND), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                    ("BACKGROUND", (0, 0), (-1, -1), BAND if raw else TINT), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                     ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
                                     ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
         caption = Table([[Paragraph(f"F{index + 1:02d} · {_timecode(frame.get('second'))}", S["caption"]),
@@ -568,9 +607,11 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
     short_id = str(report_id)
     doc.addPageTemplates([
         PageTemplate(id="first", frames=[first_frame], autoNextPageTemplate="later",
-                     onPage=lambda c, d: _band(c, first=True, report_id=short_id, issued=issued_text)),
+                     onPage=lambda c, d: _band(c, first=True, report_id=short_id, issued=issued_text),
+                     onPageEnd=lambda c, d: _watermark(c, draft=not bool(expert_conclusions))),
         PageTemplate(id="later", frames=[later_frame],
-                     onPage=lambda c, d: _band(c, first=False, report_id=short_id, issued=issued_text)),
+                     onPage=lambda c, d: _band(c, first=False, report_id=short_id, issued=issued_text),
+                     onPageEnd=lambda c, d: _watermark(c, draft=not bool(expert_conclusions))),
     ])
 
     explanation = result.get("explanation") or {}
@@ -579,6 +620,8 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
         Paragraph(_text(getattr(case, "title", None)), S["title"]), Spacer(1, 1.5 * mm),
         Paragraph(f"Expediente {_text(case_number)} · Evidencia {_text(getattr(evidence, 'file_name', None))}", S["meta"]),
         Spacer(1, 6 * mm),
+        Paragraph("VERSIÓN FINAL" if expert_conclusions else "BORRADOR", _style("report_state", "display", 12, INK)),
+        Spacer(1, 3 * mm),
         *_verdict_panel(result),
     ]
 
@@ -603,7 +646,7 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
     ]), keep=True)
 
     match = original_sha256 == working_sha256
-    status = (f'<font color="{_hex(MOSS_TEXT)}">Coinciden</font>: la copia analizada es idéntica al original preservado.' if match
+    status = ("Coinciden: la copia analizada es idéntica al original preservado." if match
               else "La copia de trabajo tiene su propia huella; ambas se verificaron contra el manifiesto firmado.")
     section("Integridad de la evidencia", _kv_table([
         ("SHA-256 original", Paragraph(escape(original_sha256), S["mono"])),
@@ -624,8 +667,11 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
         section("Señales por detector", _models_table(models, decisive), Spacer(1, 2 * mm),
                 Paragraph(note, S["small"]), keep=True)
 
-    if explanation:
-        section("Mapa de calor destacado", *_featured(explanation))
+    else:
+        section("Señales por detector", Paragraph("No hay señales por detector disponibles.", S["body"]))
+
+    # La leyenda forma parte de la sección 04 y precede siempre al fotograma principal.
+    section("Mapa de calor y leyenda de colores", *_heatmap_legend(), *_featured(explanation), keep=True)
     if explanation.get("frames"):
         # Título, introducción y cuadrícula juntos: 24 láminas caben en una página.
         section("Secuencia de fotogramas analizados", *_frames_grid(explanation, swap_only=bool(decisive)), keep=True)
@@ -634,13 +680,6 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
     section("Observaciones y conclusión del perito", *_conclusions(expert_conclusions, perito))
     if audit_events:
         section("Trazabilidad de la cadena de custodia", _audit(audit_events))
-
-    story += [Spacer(1, 8 * mm), Paragraph(
-        "Metodología: detección asistida por modelos de aprendizaje profundo especializados por familia de manipulación "
-        "(GAN, face swap, difusión y generación de escena) y mapas de atención EigenCAM. Los mapas indican qué regiones "
-        "influyeron en los detectores; no son una segmentación ni una probabilidad por píxel. Este documento resume un "
-        "análisis asistido por IA: la decisión pericial debe considerar la cadena de custodia, las limitaciones de los "
-        "modelos y la revisión humana.", S["small"])]
 
     doc.build(story, canvasmaker=_canvas_factory(f"CertiFace · Expediente {case_number} · {issued_text}"))
     return output.getvalue()

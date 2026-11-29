@@ -1,7 +1,7 @@
 import { CASE_SCHEMA, RULES, checkValue } from "@domain/validation";
 import { liveValidation, restrictField, restrictForm } from "../validation";
 import { busy, loaded, refreshOnReturn, setBusy, skeleton } from "../loading";
-import { showToast } from "../toast";
+import { showAlert, confirmAlert } from "../toast";
 type CaseRow = { id: string; case_number: string; title: string; created_at?: string | null; description?: string | null; evidences?: number; verdict?: string | null };
 type CasePage = { items: CaseRow[]; total: number; offset: number; limit: number };
 const PAGE_SIZE = 10;
@@ -120,7 +120,11 @@ export function wireCases() {
       reportViewer.src = `${reportUrl}#view=FitH`;
       reportOpen.href = reportUrl; reportDownload.href = reportUrl;
       reportDownload.download = `informe-${caseNumber}${final ? "" : "-borrador"}.pdf`;
-      reportState.textContent = final ? "Versión final" : "Borrador"; reportState.className = `badge ${final ? "badge-moss" : "badge-muted"}`;
+      for (const [selector, active] of [["[data-report-draft]", !final], ["[data-report-final]", final]] as const) {
+        const badge = reportState.querySelector<HTMLElement>(selector)!;
+        badge.classList.toggle("is-active", active);
+        if (active) badge.setAttribute("aria-current", "step"); else badge.removeAttribute("aria-current");
+      }
       reportLoading.hidden = true;
     } catch (error) { reportLoading.textContent = error instanceof Error ? error.message : "No se pudo cargar el informe."; }
     finally { setBusy(reportLoading, false); }
@@ -132,7 +136,9 @@ export function wireCases() {
     const summary = await request(`${base}/${id(caseId)}/summary`) as CaseSummary;
     return summary.evidences.find(item => item.report?.pdf_artifact_id)?.report?.pdf_artifact_id ?? null;
   };
+  let reviewFinalized = false;
   const resetReport = () => {
+    reviewFinalized = false; notes.readOnly = false; finalize.textContent = "Guardar revisión";
     reportPane.hidden = true; reviewPane.hidden = true; verdictBadge.hidden = true; statusCard.classList.remove("is-complete");
     reportViewer.removeAttribute("src"); if (reportUrl) URL.revokeObjectURL(reportUrl); reportUrl = null;
     notes.value = ""; reviewMessage.hidden = true; finalize.disabled = true;
@@ -240,19 +246,25 @@ export function wireCases() {
   const grow = () => { description.style.height = "auto"; description.style.height = `${Math.min(description.scrollHeight + 2, 160)}px`; };
   description.addEventListener("input", grow);
   form.addEventListener("input", () => { message.textContent = ""; });
+  let creatingCase = false;
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!liveCase.validate()) return;
+    if (creatingCase) return;
+    if (!liveCase.validate()) { showAlert("Corrige los campos señalados antes de crear el expediente.", { type: "warning" }); return; }
     const data = new FormData(form); message.textContent = "";
     const submit = form.querySelector<HTMLButtonElement>('[type="submit"]');
+    creatingCase = true;
     try {
+      const confirmed = await confirmAlert(`¿Seguro que deseas crear el expediente ${data.get("case_number")}: ${data.get("title")}?`, { title: "Crear nuevo expediente", confirmLabel: "Crear expediente" });
+      if (!confirmed) return;
       const created = await busy(submit, () => request(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.fromEntries(data)) }), "Creando…") as CaseRow;
-      form.reset(); description.style.height = ""; showToast(`Expediente ${created.case_number} creado.`);
+      form.reset(); description.style.height = ""; showAlert(`El expediente ${created.case_number} se creó correctamente.`, { type: "success", title: "Expediente creado" });
       // El nuevo aparece arriba del todo: se vuelve a la primera página y se limpia la búsqueda.
       offset = 0; term = ""; search.value = "";
       await refresh({ ...created, evidences: 0, verdict: null, created_at: new Date().toISOString() });
     }
-    catch (error) { message.textContent = error instanceof Error ? error.message : "No se pudo crear el caso."; }
+    catch (error) { message.textContent = error instanceof Error ? error.message : "No se pudo crear el caso."; showAlert(message.textContent, { type: "error", title: "Error al crear expediente" }); }
+    finally { creatingCase = false; }
   });
   fileInput.addEventListener("change", async () => {
     file = fileInput.files?.[0] ?? null; hash = ""; archive = null; analyzeButton.disabled = true; preserveButton.disabled = true;
@@ -327,22 +339,29 @@ export function wireCases() {
     }
     finally { analysisInFlight = false; closeAnalysisButton.disabled = false; analysisBackButton.disabled = false; analyzeButton.disabled = false; analyzeButton.textContent = "Analizar copia"; }
   });
-  notes.addEventListener("input", () => { notes.setCustomValidity(""); reviewMessage.hidden = true; finalize.disabled = !reportId || notes.value.trim().length < 10; });
+  notes.addEventListener("input", () => { notes.setCustomValidity(""); reviewMessage.hidden = true; finalize.disabled = reviewFinalized || savingReview || !reportId || notes.value.trim().length < 10; });
+  let savingReview = false;
   finalize.addEventListener("click", async () => {
+    if (savingReview || reviewFinalized) return;
     if (!selected || !archive || !reportId) return;
     const conclusions = checkValue(RULES.conclusions, notes.value, true);
     notes.setCustomValidity(conclusions.error ?? "");
-    if (conclusions.error) { notes.reportValidity(); return; } finalize.disabled = true; finalize.textContent = "Generando informe…"; setBusy(finalize, true); reviewMessage.hidden = true;
+    if (conclusions.error) { notes.reportValidity(); return; } savingReview = true; finalize.disabled = true; finalize.textContent = "Confirmar revisión…"; setBusy(finalize, true); reviewMessage.hidden = true;
     const activeCase = selected;
     try {
-      const finalizedArchive = await request(`${base}/${id(activeCase.id)}/reports/${id(reportId)}/finalize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expert_conclusions: notes.value.trim() }) }) as Archive; archive = finalizedArchive;
+      const observations = conclusions.value!;
+      const confirmed = await confirmAlert(`¿Estás seguro de las observaciones y la conclusión que has colocado? Al confirmar se emitirá la versión final del PDF.\n\n${observations}`, { title: "Confirmar revisión pericial", confirmLabel: "Guardar revisión" });
+      if (!confirmed) return;
+      finalize.textContent = "Generando informe…";
+      const finalizedArchive = await request(`${base}/${id(activeCase.id)}/reports/${id(reportId)}/finalize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expert_conclusions: observations }) }) as Archive; archive = finalizedArchive;
+      reviewFinalized = true; notes.readOnly = true; notes.value = observations;
       const pdf = finalizedArchive.objects.find(row => row.kind === "pdf"); if (!pdf) throw new Error("El reporte fue archivado, pero la respuesta no incluyó el PDF.");
       // El visor pasa del borrador a la versión final, que ya incluye la conclusión y la cadena de custodia.
       await showReport(finalizedArchive.case_id, pdf.id, true, activeCase.case_number);
       reviewMessage.textContent = "Revisión guardada. El informe final reemplaza al borrador."; reviewMessage.classList.add("form-success"); reviewMessage.hidden = false;
       appendAnalysisLog("Revisión pericial archivada; informe final emitido.", undefined, false, true);
     } catch (error) { reviewMessage.classList.remove("form-success"); reviewMessage.textContent = error instanceof Error ? error.message : "No se pudo generar el informe."; reviewMessage.hidden = false; }
-    finally { finalize.textContent = "Guardar revisión"; finalize.disabled = false; setBusy(finalize, false); }
+    finally { savingReview = false; finalize.textContent = reviewFinalized ? "Revisión guardada" : "Guardar revisión"; setBusy(finalize, false); finalize.disabled = reviewFinalized || !reportId || notes.value.trim().length < 10; }
   });
 
   function renderSummary(summary: CaseSummary, target: HTMLElement) {

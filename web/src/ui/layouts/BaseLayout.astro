@@ -5,6 +5,8 @@
  * como hacía la ventana del cliente de escritorio.
  */
 import "@ui/styles/global.css";
+import GlobalAlert from "@ui/components/GlobalAlert.astro";
+import ThemeToggle from "@ui/components/ThemeToggle.astro";
 
 interface Props {
   title: string;
@@ -20,12 +22,42 @@ const { title, description } = Astro.props;
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#100c0b" />
     <link rel="icon" type="image/png" href="/assets/art/favicon.png" />
     <title>{title}</title>
+    <script is:inline>
+      (() => {
+        let theme = "dark";
+        try { if (localStorage.getItem("certiface-theme") === "light") theme = "light"; } catch {}
+        const applyTheme = (value) => {
+          document.documentElement.dataset.theme = value;
+          document.querySelector('meta[name="theme-color"]')?.setAttribute("content", value === "light" ? "#f6f3ed" : "#100c0b");
+          document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
+            const label = value === "light" ? "Cambiar a tema oscuro" : "Cambiar a tema claro";
+            button.setAttribute("aria-label", label);
+            button.setAttribute("title", label);
+            const caption = button.querySelector(".theme-toggle-label");
+            if (caption) caption.textContent = value === "light" ? "Oscuro" : "Claro";
+          });
+        };
+        applyTheme(theme);
+        document.addEventListener("DOMContentLoaded", () => applyTheme(document.documentElement.dataset.theme));
+        document.addEventListener("click", (event) => {
+          if (!(event.target instanceof Element) || !event.target.closest("[data-theme-toggle]")) return;
+          const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+          applyTheme(next);
+          try { localStorage.setItem("certiface-theme", next); } catch {}
+        });
+        window.addEventListener("storage", (event) => {
+          if (event.key === "certiface-theme") applyTheme(event.newValue === "light" ? "light" : "dark");
+        });
+      })();
+    </script>
   </head>
   <body>
+    <div class="theme-toggle-floating"><ThemeToggle /></div>
     <slot />
+    <GlobalAlert />
   </body>
 </html>

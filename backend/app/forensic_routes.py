@@ -447,19 +447,23 @@ async def download_artifact(case_id: uuid.UUID, artifact_id: uuid.UUID, request:
 @router.post("/api/v1/cases/{case_id}/reports/{report_id}/finalize", status_code=201, tags=[ARCHIVE], summary="Emitir el informe definitivo",
              responses={201: {"model": ArchiveReceipt, "description": "Nueva versión del informe archivada."}, **errors(404, 409, 422)})
 async def finalize_report(case_id: uuid.UUID, report_id: uuid.UUID, body: FinalizeReportSchema, request: Request, perito=Depends(get_current_perito), db=Depends(get_db)):
-    """Añade las conclusiones del perito al dictamen y genera un nuevo informe PDF con los mapas de calor y
+    """Guarda una única revisión pericial y genera el informe final con los mapas de calor y
     la cadena de custodia. La versión anterior no se borra: la nueva queda sellada y enlazada a ella, y el
     `pdf_artifact_id` del resumen pasa a apuntar al PDF nuevo.
     """
     case = await run_in_threadpool(owned_case, db, case_id, perito)
-    report = db.query(AnalysisReport).filter(AnalysisReport.id == report_id, AnalysisReport.perito_id == perito.id).first()
+    report = db.query(AnalysisReport).filter(AnalysisReport.id == report_id, AnalysisReport.perito_id == perito.id).with_for_update().first()
     row = db.query(StoredArtifact).filter(StoredArtifact.case_id == case.id, StoredArtifact.report_id == report_id, StoredArtifact.kind == "report").order_by(StoredArtifact.created_at.desc()).first()
     if not report or not row:
         raise HTTPException(404, "Reporte no encontrado")
+    if report.expert_conclusions:
+        raise HTTPException(409, "La revisión ya fue guardada. El informe final no admite nuevas observaciones.")
     artifact, manifest = descriptors(row)
     storage = get_storage()
     await run_in_threadpool(storage.verify, artifact, manifest, str(case.id), str(row.evidence_id), str(perito.id), str(report_id))
     previous_document = json.loads(await run_in_threadpool(storage.read, artifact))
+    if previous_document["result"].get("expert_conclusions"):
+        raise HTTPException(409, "La revisión ya fue guardada. El informe final no admite nuevas observaciones.")
     evidence = db.query(Evidence).filter(Evidence.id == row.evidence_id, Evidence.case_id == case.id).first()
     _, original, evidence_manifest = await run_in_threadpool(verified_working, db, case, evidence, perito)
     result = previous_document["result"]
@@ -479,6 +483,7 @@ async def finalize_report(case_id: uuid.UUID, report_id: uuid.UUID, body: Finali
     bundle = await run_in_threadpool(storage.archive_report, result, str(case.id), str(evidence.id), str(report.id), str(perito.id), perito.external_auth_id,
         evidence_manifest, original, previous_document["provenance"], {"artifact_id": str(row.id), "uri": row.storage_uri, "sha256": row.sha256}, pdf_bytes)
     rows = await run_in_threadpool(add_bundle, db, bundle, case, evidence, perito, report)
+    report.expert_conclusions = body.expert_conclusions
     await audit(db, perito, request, "EXPERT_REPORT_REVISION_ARCHIVED", evidence, {"report_id": str(report_id), "previous_artifact_id": str(row.id)})
     return receipt(case, evidence, report, rows)
 

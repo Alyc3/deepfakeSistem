@@ -1,4 +1,5 @@
 ---
+import ThemeToggle from "./ThemeToggle.astro";
 /** Vista 1 — Portada: qué hace el laboratorio, con qué protocolo y con qué límites. */
 ---
 
@@ -9,7 +10,7 @@
       <span class="brand-name">CertiFace</span>
       <span class="brand-tag">LAB·PERICIAL</span>
     </div>
-    <button id="landing-enter-top" class="ghost-button" type="button">Ingresar</button>
+    <div class="header-actions"><ThemeToggle /><button id="landing-enter-top" class="ghost-button" type="button">Ingresar</button></div>
   </header>
 
   <div class="hero">
@@ -77,11 +78,9 @@
     <div class="ledger-row">
       <span class="ledger-index">02</span>
       <div class="ledger-body">
-        <h3>Análisis por red convolucional</h3>
+        <h3>Análisis mediante Inteligencia Artificial</h3>
         <p>
-          En video se muestrean fotogramas a intervalos regulares y cada uno
-          se examina por separado; en imagen, el examen es directo. La red
-          busca los artefactos que la síntesis facial deja en la textura.
+          En los videos, se extraen imágenes cada cierto tiempo para analizarlas una por una, buscando pequeñas fallas o rastros que deja la inteligencia artificial en la textura del rostro.
         </p>
       </div>
       <span class="ledger-note mono-label">CNN · SOFTMAX</span>
@@ -92,8 +91,8 @@
       <div class="ledger-body">
         <h3>Dictamen preliminar</h3>
         <p>
-          El sistema emite un veredicto — auténtico o manipulado — con su
-          confianza porcentual, y lo asienta en el registro de casos del
+          El sistema emite un veredicto auténtico o manipulado calculando su nivel de confianza(%),
+          y lo asienta en el registro de casos del
           equipo. El dictamen es una opinión técnica, no una prueba absoluta.
         </p>
       </div>
@@ -101,16 +100,7 @@
     </div>
   </div>
 
-  <div class="scope">
-    <h2 class="ledger-title">Alcance metodológico</h2>
-    <p>
-      El modelo fue entrenado con rostros sintetizados por StyleGAN. Su
-      fiabilidad frente a otros métodos de generación —difusión, face swap
-      por herramientas comerciales recientes— no está garantizada, y ningún
-      resultado de este sistema debe presentarse como prueba concluyente por
-      sí solo. El peritaje serio declara sus límites: este es el nuestro.
-    </p>
-  </div>
+
 
   <footer class="landing-footer">
     <span class="mono-label">CertiFace v1.0.0</span>

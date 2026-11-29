@@ -17,11 +17,11 @@ import Icon from "./Icon.astro";
   <form id="identity-user-form" class="sheet-form">
     <input type="hidden" name="id" />
     <div class="form-grid">
-      <label class="field"><span>Nombre</span><input class="text-input" name="first_name" autocomplete="off" maxlength="100" placeholder="Solo letras" /></label>
-      <label class="field"><span>Apellido</span><input class="text-input" name="last_name" autocomplete="off" maxlength="100" placeholder="Solo letras" /></label>
+      <label class="field"><span>Nombre</span><input class="text-input" name="first_name" autocomplete="off" maxlength="50" placeholder="Solo letras" /></label>
+      <label class="field"><span>Apellido</span><input class="text-input" name="last_name" autocomplete="off" maxlength="50" placeholder="Solo letras" /></label>
       <label class="field"><span>Correo electrónico</span><input class="text-input" name="email" type="email" required autocomplete="off" maxlength="254" spellcheck="false" placeholder="nombre@dominio.com" /></label>
-      <label class="field"><span>Teléfono</span><input class="text-input" name="phone_number" type="tel" inputmode="tel" autocomplete="off" maxlength="20" placeholder="+593 99 999 9999" /></label>
-      <label class="field"><span>Identificación</span><input class="text-input" name="identifier" inputmode="numeric" maxlength="13" autocomplete="off" placeholder="Cédula (10) o RUC (13)" /></label>
+      <label class="field"><span>Teléfono</span><input class="text-input" name="phone_number" type="tel" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="0999999999" /></label>
+      <label class="field"><span>Cédula</span><input class="text-input" name="identifier" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="Cédula ecuatoriana (10 dígitos)" /></label>
       <label class="field"><span>Rol</span><select class="text-input" name="role_name" required></select></label>
       <label class="field"><span>Contraseña <small id="password-optional"></small></span><input class="text-input" name="password" type="password" autocomplete="new-password" maxlength="128" /></label>
       <label class="field"><span>Estado</span><select class="text-input" name="status" required></select></label>
