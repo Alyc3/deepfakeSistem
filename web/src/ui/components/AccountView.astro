@@ -24,9 +24,9 @@ const day = (iso?: string | null) => iso ? new Intl.DateTimeFormat("es", { dateS
         <header class="account-card-head"><Icon name="user" size={16} /><h2 id="profile-personal-title">Información personal</h2></header>
         <form id="profile-form" class="account-card-body" novalidate>
           <div class="account-fields">
-            <label class="field"><span>Nombre</span><input class="text-input" name="first_name" value={user.first_name ?? ""} maxlength="100" autocomplete="given-name" /></label>
-            <label class="field"><span>Apellido</span><input class="text-input" name="last_name" value={user.last_name ?? ""} maxlength="100" autocomplete="family-name" /></label>
-            <label class="field field-wide"><span>Teléfono</span><input class="text-input" name="phone_number" type="tel" inputmode="tel" value={user.phone_number ?? ""} maxlength="20" autocomplete="tel" placeholder="+593 99 999 9999" /></label>
+            <label class="field"><span>Nombre</span><input class="text-input" name="first_name" value={user.first_name ?? ""} maxlength="50" autocomplete="given-name" /></label>
+            <label class="field"><span>Apellido</span><input class="text-input" name="last_name" value={user.last_name ?? ""} maxlength="50" autocomplete="family-name" /></label>
+            <label class="field field-wide"><span>Teléfono</span><input class="text-input" name="phone_number" type="tel" inputmode="numeric" value={user.phone_number ?? ""} maxlength="10" autocomplete="tel" placeholder="0999999999" /></label>
           </div>
           <div class="account-card-actions">
             <p id="profile-message" class="form-error" role="status" hidden></p>

@@ -30,6 +30,31 @@ class ForensicRouteTests(TestCase):
         self.client = TestClient(self.app)
         self.case_id = str(uuid.uuid4())
 
+    def test_final_report_rejects_a_second_review_before_archiving(self):
+        from app.models_db import AnalysisReport
+        report = SimpleNamespace(expert_conclusions="Revisión ya guardada")
+        query = MagicMock()
+        query.filter.return_value.with_for_update.return_value.first.return_value = report
+        self.db.query.side_effect = lambda model: query if model is AnalysisReport else MagicMock()
+        with patch("app.forensic_routes.owned_case", return_value=SimpleNamespace(id=uuid.UUID(self.case_id))), patch("app.forensic_routes.get_storage") as storage:
+            response = self.client.post(f"/api/v1/cases/{self.case_id}/reports/{uuid.uuid4()}/finalize", json={"expert_conclusions": "Otra revisión que no se debe admitir"})
+            self.assertEqual(response.status_code, 409)
+            storage.assert_not_called()
+        query.filter.return_value.with_for_update.assert_called_once()
+
+    def test_legacy_final_report_is_also_protected_by_its_sealed_result(self):
+        from app.models_db import AnalysisReport
+        report = SimpleNamespace(expert_conclusions=None)
+        query = MagicMock()
+        query.filter.return_value.with_for_update.return_value.first.return_value = report
+        self.db.query.side_effect = lambda model: query if model is AnalysisReport else MagicMock()
+        storage = MagicMock()
+        storage.read.return_value = b'{"result": {"expert_conclusions": "Already reviewed"}}'
+        with patch("app.forensic_routes.owned_case", return_value=SimpleNamespace(id=uuid.UUID(self.case_id))), patch("app.forensic_routes.get_storage", return_value=storage), patch("app.forensic_routes.descriptors", return_value=(MagicMock(), MagicMock())):
+            response = self.client.post(f"/api/v1/cases/{self.case_id}/reports/{uuid.uuid4()}/finalize", json={"expert_conclusions": "No debe generar un segundo PDF final"})
+            self.assertEqual(response.status_code, 409)
+            storage.archive_report.assert_not_called()
+
     def test_other_users_case_cannot_be_ingested_or_analyzed(self):
         self.db.query.return_value.filter.return_value.first.return_value = None
         with patch("app.forensic_routes.get_storage") as storage:

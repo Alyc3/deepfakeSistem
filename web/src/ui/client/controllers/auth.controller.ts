@@ -76,7 +76,7 @@ export function wireAuth(): void {
   const showStep = (mfa: boolean) => {
     form.hidden = mfa; mfaForm.hidden = !mfa; links.hidden = mfa;
     title.textContent = mfa ? "Verificación en dos pasos" : "Hola de nuevo";
-    hint.textContent = mfa ? "Escribe el código de 6 dígitos de tu app de autenticación." : "Accede con tu cuenta institucional.";
+    hint.textContent = mfa ? "Escribe el código de 6 dígitos de tu app de autenticación." : "Accede con tu cuenta ";
     setState("idle");
     if (mfa) { code.value = ""; mfaError.hidden = true; code.focus(); } else { password.focus(); }
   };

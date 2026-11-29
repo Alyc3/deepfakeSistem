@@ -18,10 +18,10 @@ Verdict = Literal["MANIPULADO", "SIN_MANIPULACION", "ANTECEDENTES"]
 
 class CaseCreateSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    case_number: CaseNumber = Field(description="Número de expediente único. Letras sin tildes, números y `- / .`; se guarda en mayúsculas.",
+    case_number: CaseNumber = Field(description="Número de expediente único (3 a 15 caracteres). Letras sin tildes, números y `-`; se guarda en mayúsculas.",
                                     examples=["FGE-2026-0001"])
-    title: CaseTitle = Field(description="Nombre descriptivo del caso (3 a 255 caracteres).", examples=["Video difundido en redes sociales"])
-    description: CaseDescription = Field(None, description="Contexto del caso (opcional, hasta 10 000 caracteres).")
+    title: CaseTitle = Field(description="Nombre del caso: solo letras y espacios (3 a 50 caracteres).", examples=["Video difundido en redes sociales"])
+    description: CaseDescription = Field(None, description="Contexto del caso (opcional, hasta 100 caracteres).")
 
 
 class FinalizeReportSchema(BaseModel):

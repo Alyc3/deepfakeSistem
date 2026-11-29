@@ -20,21 +20,22 @@ def messages(error: ValidationError) -> str:
 
 class SchemaTests(unittest.TestCase):
     def test_names_accept_only_letters(self):
-        for name in ["María José", "Núñez", "O'Brien", "Pérez-Gómez"]:
+        for name in ["María José", "Núñez", "A" * 50]:
             self.assertEqual(UserInput(email="a@b.co", password="x", role_name="PERITO", first_name=name).first_name, name)
-        for name in ["Juan2", "Ana_", "123"]:
+        for name in ["Juan2", "Ana_", "123", "O'Brien", "Pérez-Gómez", "A" * 51]:
             with self.assertRaises(ValidationError) as raised:
                 UserInput(email="a@b.co", password="x", role_name="PERITO", first_name=name)
-            self.assertIn("Solo admite letras", messages(raised.exception))
+            self.assertTrue("Solo admite letras" in messages(raised.exception) or "máximo 50" in messages(raised.exception))
 
     def test_numeric_fields_accept_only_digits(self):
-        self.assertEqual(UserInput(email="a@b.co", password="x", role_name="PERITO", identifier="1104567890").identifier, "1104567890")
-        for identifier in ["110456789A", "11045", "110-456-7890"]:
+        self.assertEqual(UserInput(email="a@b.co", password="x", role_name="PERITO", identifier="1710034065").identifier, "1710034065")
+        for identifier in ["110456789A", "11045", "110-456-7890", "1710034066", "0000000000", "1710034065001", "2560000000"]:
             with self.assertRaises(ValidationError):
                 UserInput(email="a@b.co", password="x", role_name="PERITO", identifier=identifier)
-        self.assertEqual(UserInput(email="a@b.co", password="x", role_name="PERITO", phone_number="+593 99 999 9999").phone_number, "+593 99 999 9999")
-        with self.assertRaises(ValidationError):
-            UserInput(email="a@b.co", password="x", role_name="PERITO", phone_number="099-ABC-1234")
+        self.assertEqual(UserInput(email="a@b.co", password="x", role_name="PERITO", phone_number="0999999999").phone_number, "0999999999")
+        for phone in ["099-ABC-1234", "+593999999999", "09999999999", "099 999 9999"]:
+            with self.assertRaises(ValidationError):
+                UserInput(email="a@b.co", password="x", role_name="PERITO", phone_number=phone)
 
     def test_emails_are_checked_and_lowercased(self):
         self.assertEqual(UserInput(email=" Perito@UNL.edu.ec ", password="x", role_name="PERITO").email, "perito@unl.edu.ec")
@@ -54,6 +55,18 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             UserUpdate(email=None)
         self.assertEqual(UserUpdate().model_dump(exclude_unset=True), {})
+
+    def test_case_field_restrictions(self):
+        CaseCreateSchema(case_number="A" * 15, title="Á" * 50)
+        CaseCreateSchema(case_number="FGE-2026", title="Suplantación de identidad", description="a" * 100)
+        for data in [
+            {"case_number": "FGE/2026"}, {"case_number": "FGE.2026"},
+            {"title": "Caso 12"}, {"title": "Caso-prueba"},
+            {"description": "a" * 101},
+            {"case_number": "A" * 16}, {"title": "Á" * 51},
+        ]:
+            with self.assertRaises(ValidationError):
+                CaseCreateSchema(**({"case_number": "FGE-2026", "title": "Caso válido"} | data))
 
     def test_case_number_title_and_conclusions(self):
         case = CaseCreateSchema(case_number=" fge-2026-0001 ", title="  Suplantación   en video ", description="  ")
@@ -94,7 +107,7 @@ class RouteTests(unittest.TestCase):
         payload = response.json()
         self.assertIsInstance(payload["detail"], str)
         self.assertEqual(len(payload["errors"]), 2)
-        self.assertIn("Identificación: Solo admite números", payload["detail"])
+        self.assertIn("Cédula: Escribe una cédula ecuatoriana válida", payload["detail"])
         upstream = [call.args[1] for call in self.request.call_args_list]
         self.assertFalse(any(url.endswith("/api/auth/register") for url in upstream))
 

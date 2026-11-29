@@ -1,0 +1,22 @@
+<div id="toast" class="toast" hidden>
+  <span class="alert-icon" data-alert-icon aria-hidden="true"></span>
+  <div data-alert-content role="status" aria-atomic="true">
+    <strong data-alert-title></strong>
+    <p data-alert-message></p>
+  </div>
+  <button class="alert-close" type="button" aria-label="Cerrar alerta" title="Cerrar alerta">×</button>
+</div>
+<script>
+  import { hideAlert } from "@ui/client/toast";
+  document.querySelector(".alert-close")?.addEventListener("click", hideAlert);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideAlert(); });
+</script>
+
+<dialog id="global-confirm" class="confirm-dialog global-confirm" aria-labelledby="global-confirm-title" aria-describedby="global-confirm-message">
+  <h2 id="global-confirm-title">Confirmar acción</h2>
+  <p id="global-confirm-message"></p>
+  <form method="dialog" class="global-confirm-actions">
+    <button class="ghost-button" value="cancel" autofocus>Cancelar</button>
+    <button class="primary-button" value="confirm" data-confirm-accept>Confirmar</button>
+  </form>
+</dialog>

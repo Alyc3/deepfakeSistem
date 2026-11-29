@@ -2,6 +2,8 @@
 import base64
 import io
 import re
+import shutil
+import subprocess
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -10,7 +12,7 @@ from unittest.mock import MagicMock
 from PIL import Image
 
 from app.forensic_workflow import with_plates
-from app.report_pdf import build_forensic_pdf
+from app.report_pdf import build_forensic_pdf, _watermark, S, INK
 from app.storage.ports import StorageError
 
 
@@ -51,6 +53,36 @@ def embedded_images(pdf: bytes) -> int:
 
 
 class ReportPdfTests(unittest.TestCase):
+    def test_watermark_only_appears_on_draft_pages(self):
+        for first in [True, False]:
+            draft, final = MagicMock(), MagicMock()
+            _watermark(draft, draft=True)
+            _watermark(final, draft=False)
+            self.assertTrue(any("BORRADOR" in call.args for call in draft.drawCentredString.call_args_list))
+            self.assertFalse(any("BORRADOR" in call.args for call in final.drawCentredString.call_args_list))
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "Poppler no instalado")
+    def test_legend_precedes_main_frame_in_section_four_and_final_has_no_watermark(self):
+        for result in [video_result(frames=3), {}]:
+            draft = build(result)
+            text = subprocess.run(["pdftotext", "-raw", "-", "-"], input=draft, capture_output=True, check=True).stdout.decode("utf-8")
+            self.assertRegex(text, r"04\s+Mapa de calor y leyenda de colores")
+            for label in ["Verde", "Amarillo", "Naranja", "Rojo"]:
+                self.assertIn(label, text)
+            if result:
+                self.assertLess(text.index("SIGNIFICADO EN EL MAPA"), text.index("FOTOGRAMA DESTACADO"))
+            self.assertIn("BORRADOR", text)
+            self.assertNotIn("Metodología", text)
+        final = build(video_result(frames=3), expert_conclusions="Observaciones confirmadas por el perito.")
+        text = subprocess.run(["pdftotext", "-raw", "-", "-"], input=final, capture_output=True, check=True).stdout.decode("utf-8")
+        self.assertNotIn("BORRADOR", text)
+        self.assertIn("VERSIÓN FINAL", text)
+
+    def test_document_styles_use_black_text_and_slightly_larger_body(self):
+        for style in S.values():
+            self.assertEqual(style.textColor, INK)
+        self.assertAlmostEqual(S["body"].fontSize, 9.8)
+
     def test_every_analyzed_frame_and_the_featured_heatmap_are_embedded(self):
         pdf = build(video_result(), expert_conclusions="Revisión completa de la secuencia.",
                     audit_events=[{"timestamp": "2026-11-10T15:00:00+00:00", "actor": "perito", "action": "CASE_CREATED"}])

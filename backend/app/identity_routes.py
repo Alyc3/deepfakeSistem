@@ -37,8 +37,8 @@ class UserInput(LoginInput):
     role_name: UserRole = Field(description="Rol asignado (debe existir en el auth-service).", examples=["PERITO"])
     first_name: PersonName = None
     last_name: LastName = None
-    identifier: Identifier = Field(None, description="Cédula (10 dígitos) o RUC (13).")
-    phone_number: Phone = Field(None, examples=["+593 99 999 9999"])
+    identifier: Identifier = Field(None, description="Cédula ecuatoriana: 10 dígitos y verificador módulo 10.")
+    phone_number: Phone = Field(None, examples=["0999999999"])
     status: NewUserStatus = Field("ACTIVO", description="Una cuenta nueva nace `ACTIVO` o `PENDIENTE`.")
 
 
