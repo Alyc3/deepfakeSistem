@@ -1,0 +1,36 @@
+# Despliegue del frontend de CertiFace en Render.
+#
+# Render no despliega solo cuando el servicio se creó con la URL de un repositorio
+# público ajeno: no puede instalar su webhook en GitHub. Este workflow lo sustituye
+# llamando al Deploy Hook del servicio en cada push a main que toque web/.
+#
+# Secreto del repositorio (Settings → Secrets and variables → Actions):
+#   RENDER_DEPLOY_HOOK_URL  Render → certiface-web → Settings → Deploy Hook
+name: Frontend CD
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "render.yaml", ".github/workflows/frontend.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Desplegar en Render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Llamar al Deploy Hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          [ -n "$HOOK" ] || { echo "::error::Falta el secreto RENDER_DEPLOY_HOOK_URL."; exit 1; }
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Despliegue solicitado a Render (commit ${GITHUB_SHA::7})" >> "$GITHUB_STEP_SUMMARY"
