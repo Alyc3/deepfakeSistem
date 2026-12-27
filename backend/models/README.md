@@ -41,6 +41,48 @@ tiempo de ejecución.
 > `python scripts/fetch_models.py` desde `backend/` — descarga de las fuentes
 > oficiales listadas abajo y aplica las mismas conversiones.
 
+## Fusión Calibrada De Video (Candidatos De 2025-2026)
+
+Los modelos anteriores fallan con video moderno: sobre 116 videos de redes (41
+auténticos, 75 manipulados) la regla de umbrales acertó el 52,6 %. La fusión los
+releva **solo en video**, con detectores recientes y pesos aprendidos de videos
+etiquetados en lugar de umbrales escritos a mano.
+
+| Nombre Estándar | Clave API | Modelo | Qué Mira | Licencia |
+|---|---|---|---|---|
+| **Detector De Video Generado** | `video_generated` | [WaveRep](https://github.com/grip-unina/WaveRep-SyntheticVideoDetection) (NeurIPS 2025), DINOv2 ViT-B | Encuadre: 8 recortes de 504 px sin reescalar | GRIP-UNINA: sin ánimo de lucro, citando a los autores |
+| **Detector De Rostro Manipulado** | `face_forgery` | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Rostro alineado, hasta 16 fotogramas | MIT |
+| **Detector De Rostro Sintético** (opcional) | `face_synthesis` | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Los mismos rostros | CC BY-NC 4.0, acceso con cuenta |
+| **Detector Temporal** | `temporal_trace` | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | 8 fotogramas del primer segundo | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
+
+La Sonda De Escena Generada y el Detector De Face Swap también compiten en el ajuste.
+
+**Cuándo se activa.** Mientras no exista `models/fusion.json`, el dictamen de video
+sigue la regla de umbrales de abajo. Al copiarlo aquí, producción pasa a la fusión y
+solo descarga y ejecuta los detectores con peso. Las imágenes no cambian.
+
+**Cómo se calibra** (en un equipo con los videos; usa la GPU si hay):
+
+```bash
+python scripts/fetch_models.py --evaluacion      # una vez
+python -m scripts.evaluate_videos --data RUTA    # RUTA contiene Real/ y Fake/
+```
+
+Produce en `resultados_eval/` las lecturas crudas (`senales.jsonl`), las métricas
+(`resumen.json`), el dictamen de cada video (`predicciones.csv`) y el ajuste
+(`fusion.json`). Para probar otra combinación o precisión basta
+`python -m scripts.fit_fusion --senales resultados_eval/senales.jsonl`, sin modelos.
+
+**Qué significan las métricas.** Salen de una validación cruzada anidada: a cada video
+lo juzga un ajuste que no lo vio, ni para los pesos ni para los umbrales. Son las que
+deben citarse. Evaluar después `fusion.json` sobre esos mismos videos da cifras
+infladas; para una prueba independiente hacen falta videos nuevos.
+
+**Uso en publicaciones.** WaveRep y DINOv3 obligan a reconocer su uso; WaveRep, TwinD
+y sus derivados no admiten uso comercial.
+
+---
+
 ## Enlaces De Origen
 
 Procedencia exacta de cada modelo y qué transformación se le aplicó al

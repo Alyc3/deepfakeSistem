@@ -21,6 +21,7 @@ logging.basicConfig(
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BACKEND_DIR / ".env")
+from app.fusion import load as load_fusion
 from app.storage.runtime import configure_private_temp, UploadSizeLimit
 configure_private_temp()
 # Las descargas son opcionales y siempre usan el mismo intérprete del entorno.
@@ -29,6 +30,15 @@ _REQUIRED_WEIGHTS = [
     "Detector_De_Difusion_Facial/model.safetensors", "Sonda_De_Escena_Generada/weights.pth",
     "Detector_Facial_YuNet.onnx",
 ]
+# Los detectores de la fusión calibrada solo hacen falta si el ajuste vigente los usa.
+_FUSION_WEIGHTS = {
+    "video_generated": "Detector_De_Video_Generado.pth",
+    "face_forgery": "Detector_De_Rostro_Manipulado.safetensors",
+    "face_synthesis": "Detector_De_Rostro_Sintetico.safetensors",
+    "temporal_trace": "Detector_Temporal/calibration.json",
+}
+_fusion = load_fusion()
+_REQUIRED_WEIGHTS += [_FUSION_WEIGHTS[key] for key in (_fusion.detectors if _fusion else ()) if key in _FUSION_WEIGHTS]
 _missing_weights = [name for name in _REQUIRED_WEIGHTS if not (BACKEND_DIR / "models" / name).is_file()]
 if _missing_weights and os.getenv("AUTO_DOWNLOAD_MODELS", "false").lower() == "true":
     subprocess.run([sys.executable, str(BACKEND_DIR / "scripts" / "fetch_models.py")], check=True, cwd=BACKEND_DIR)

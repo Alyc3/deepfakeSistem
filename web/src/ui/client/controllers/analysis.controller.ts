@@ -119,7 +119,7 @@ async function renderAnalysisSteps(result: AnalysisResult): Promise<void> {
 
     const range = frameSignalRange(result);
     if (range) {
-      addLog(`${result.decisive_models ? "Face swap" : "Señal"} por fotograma: mín ${pctOf(range.min)} · máx ${pctOf(range.max)}`);
+      addLog(`${MODEL_NAMES[result.frame_detector ?? ""] ?? (result.decisive_models ? "Face swap" : "Señal")} por fotograma: mín ${pctOf(range.min)} · máx ${pctOf(range.max)}`);
       await wait(STEP_MS);
     }
   } else {

@@ -14,6 +14,11 @@ backend/.env
 backend/models/Detector_De_Face_Swap.pth
 backend/models/Detector_De_Difusion_Facial/model.safetensors
 backend/models/Sonda_De_Escena_Generada/weights.pth
+backend/models/Detector_De_Video_Generado.pth
+backend/models/Detector_De_Rostro_Manipulado.safetensors
+backend/models/Detector_De_Rostro_Sintetico.safetensors
+backend/models/Detector_Temporal/
+backend/models/*.download
 
 # Web: sesión y entorno privados
 web/.env
@@ -38,3 +43,5 @@ backend/.runtime-tmp/
 # Catálogo de calibración y sus mediciones: videos con rostros de personas, nunca al repositorio
 backend/Catologo de videos/
 backend/calibracion/
+backend/resultados_eval/
+backend/ev/

@@ -37,6 +37,10 @@ export const MODEL_NAMES: Record<string, string> = {
   faceswap_dfdc: "FACE SWAP",
   diffusion_modern: "DIFUSIÓN",
   scene_generated: "ESCENA",
+  video_generated: "VIDEO GENERADO",
+  face_forgery: "ROSTRO",
+  face_synthesis: "ROSTRO SINTÉTICO",
+  temporal_trace: "RASTRO TEMPORAL",
 };
 
 export const pctOf = (value: number): string => `${(value * 100).toFixed(1)}%`;

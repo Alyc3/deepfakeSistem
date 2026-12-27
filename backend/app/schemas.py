@@ -143,13 +143,13 @@ class AnalysisResult(BaseModel):
     model_config = ConfigDict(extra="allow")
     prediction: Prediction
     verdict_forensic: Verdict
-    confidence: Optional[float] = Field(None, description="Confianza del veredicto entre 0 y 1.")
+    confidence: Optional[float] = Field(None, description="Confianza del veredicto, de 0 a 100.")
     caveat: Optional[str] = Field(None, description="Advertencia para el perito cuando el resultado requiere revisión humana.")
     report_id: str
     frames_analyzed: Optional[int] = None
     faces_detected: Optional[int] = None
     processing_time_seconds: Optional[float] = None
-    models: Optional[dict[str, Any]] = Field(None, description="Puntuación de cada detector (GAN, face swap, difusión, escena).")
+    models: Optional[dict[str, Any]] = Field(None, description="Señal de cada detector que participó, de 0 a 1.")
     decisive_models: Optional[list[str]] = Field(None, description="Detectores que deciden el veredicto en video; el resto es orientativo.")
     suspicious_seconds: Optional[list[dict[str, Any]]] = Field(None, description="Segundos del video con señal de manipulación (`second`, `score`).")
     explanation: Optional[dict[str, Any]] = Field(None, description="Mapas de calor (referencias a láminas selladas).")

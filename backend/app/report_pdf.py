@@ -62,6 +62,10 @@ MODELS = {
     "faceswap_dfdc": ("Face swap", "Intercambio de rostro en video (DFDC)"),
     "diffusion_modern": ("Difusión facial", "Rostros de generadores por difusión"),
     "scene_generated": ("Escena generada", "Generación en el encuadre completo"),
+    "video_generated": ("Video generado", "Rastros de generadores de video en el encuadre"),
+    "face_forgery": ("Rostro manipulado", "Intercambio o reanimación del rostro"),
+    "face_synthesis": ("Rostro sintético", "Rostros generados por completo"),
+    "temporal_trace": ("Rastro temporal", "Cadencia de los generadores entre fotogramas"),
 }
 
 PAGE_W, PAGE_H = A4
@@ -463,7 +467,7 @@ def _featured(explanation: dict) -> list[Flowable]:
                       "amarillo, naranja y rojo, intensidad creciente. El recuadro naranja marca el rostro analizado.", S["small"])]
 
 
-def _frames_grid(explanation: dict, swap_only: bool = False) -> list[Flowable]:
+def _frames_grid(explanation: dict, source: str) -> list[Flowable]:
     frames = explanation.get("frames") or []
     featured = explanation.get("featured_index")
     columns = 4
@@ -510,8 +514,6 @@ def _frames_grid(explanation: dict, swap_only: bool = False) -> list[Flowable]:
         commands.append(("BOX", cell, cell, 1, ORANGE))
     grid.setStyle(TableStyle(commands))
     high = sum(1 for frame in frames if (frame.get("signal") or 0) >= 0.5)
-    source = ("la señal del detector de face swap sobre el rostro (0 % si no hay rostro)" if swap_only
-              else "la señal máxima de los detectores faciales en el fotograma")
     intro = (f"Se analizaron {len(frames)} fotogramas repartidos a lo largo del video. Cada lámina muestra el mapa de calor de "
              f"ese instante, coloreado con su propia señal; el punto y el porcentaje resumen {source}. "
              f"{high} de {len(frames)} superan el umbral de decisión (50 %).")
@@ -523,8 +525,8 @@ def _frames_grid(explanation: dict, swap_only: bool = False) -> list[Flowable]:
 def _suspicious(result: dict) -> list[Flowable]:
     items = result.get("suspicious_seconds") or []
     if not items:
-        return [Paragraph("El detector de face swap no señaló instantes por encima de su umbral (60 %).", S["body_muted"])]
-    rows = [[Paragraph("INSTANTE", S["th"]), Paragraph("SEÑAL FACE SWAP", S["th"]), ""]]
+        return [Paragraph("El detector facial no señaló instantes por encima de su umbral (60 %).", S["body_muted"])]
+    rows = [[Paragraph("INSTANTE", S["th"]), Paragraph("SEÑAL FACIAL", S["th"]), ""]]
     for item in items:
         rows.append([Paragraph(_timecode(item.get("second")), S["td_mono"]), ScoreBar(item.get("score"), 60 * mm),
                      Paragraph(_percent(item.get("score")), S["td_mono"])])
@@ -532,7 +534,7 @@ def _suspicious(result: dict) -> list[Flowable]:
     table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 3),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
-    return [Paragraph("Instantes con artefactos de intercambio de rostro, para revisión manual en la línea de tiempo.", S["body_muted"]),
+    return [Paragraph("Instantes con indicios de manipulación del rostro, para revisión manual en la línea de tiempo.", S["body_muted"]),
             Spacer(1, 2 * mm), table]
 
 
@@ -658,13 +660,17 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
 
     models = result.get("models") or {}
     decisive = result.get("decisive_models")
+    fused, frame_detector = "fusion_fitted_at" in result, result.get("frame_detector")
     if models:
         note = ("La barra muestra la probabilidad de manipulación de cada detector; la línea vertical marca el umbral de "
                 "decisión (50 %). En naranja, el detector con la señal decisoria.")
-        if decisive:
+        if fused:
+            note += (" El dictamen de video no lo da un detector por separado: combina todas las señales con pesos y "
+                     "umbrales ajustados sobre videos etiquetados.")
+        elif decisive:
             note += (" En video deciden el face swap sostenido y la sonda de escena. Los detectores orientativos se informan "
                      "pero no dictaminan: en material recomprimido o con filtros de redes sociales dan falsas alarmas.")
-        section("Señales por detector", _models_table(models, decisive), Spacer(1, 2 * mm),
+        section("Señales por detector", _models_table(models, None if fused else decisive), Spacer(1, 2 * mm),
                 Paragraph(note, S["small"]), keep=True)
 
     else:
@@ -673,8 +679,14 @@ def build_forensic_pdf(*, case: Any, evidence: Any, report_id: str, result: dict
     # La leyenda forma parte de la sección 04 y precede siempre al fotograma principal.
     section("Mapa de calor y leyenda de colores", *_heatmap_legend(), *_featured(explanation), keep=True)
     if explanation.get("frames"):
+        if frame_detector:
+            source = f"la señal del detector «{MODELS[frame_detector][0]}»"
+        elif decisive:
+            source = "la señal del detector de face swap sobre el rostro (0 % si no hay rostro)"
+        else:
+            source = "la señal máxima de los detectores faciales en el fotograma"
         # Título, introducción y cuadrícula juntos: 24 láminas caben en una página.
-        section("Secuencia de fotogramas analizados", *_frames_grid(explanation, swap_only=bool(decisive)), keep=True)
+        section("Secuencia de fotogramas analizados", *_frames_grid(explanation, source), keep=True)
     if result.get("frames_analyzed", 1) > 1 or result.get("suspicious_seconds"):
         section("Momentos sospechosos", *_suspicious(result), keep=True)
     section("Observaciones y conclusión del perito", *_conclusions(expert_conclusions, perito))

@@ -15,6 +15,11 @@ export interface ModelSignals {
   diffusion_modern?: number;
   /** Solo presente si la Sonda De Escena llegó a ejecutarse. */
   scene_generated?: number;
+  /** Detectores de la fusión calibrada de video (backend/app/fusion.py). */
+  video_generated?: number;
+  face_forgery?: number;
+  face_synthesis?: number;
+  temporal_trace?: number;
   [key: string]: number | undefined;
 }
 
@@ -67,6 +72,8 @@ export interface AnalysisResult {
   /** Solo en video. */
   frames_analyzed?: number;
   frame_scores?: number[];
+  /** Detector del que salen `frame_scores`; ausente con la regla anterior (face swap). */
+  frame_detector?: string | null;
   suspicious_seconds?: SuspiciousSecond[];
   /**
    * Solo en video: detectores que deciden el dictamen. El resto de `models`
@@ -99,6 +106,10 @@ export const MODEL_SEQUENCE: ReadonlyArray<keyof ModelSignals & string> = [
   "faceswap_dfdc",
   "diffusion_modern",
   "scene_generated",
+  "video_generated",
+  "face_forgery",
+  "face_synthesis",
+  "temporal_trace",
 ];
 
 /** Rango de la señal por fotograma; `null` si el análisis no fue de video. */

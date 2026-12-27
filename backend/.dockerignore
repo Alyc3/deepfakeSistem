@@ -20,10 +20,16 @@ __pycache__/
 models/Detector_De_Face_Swap.pth
 models/Detector_De_Difusion_Facial/model.safetensors
 models/Sonda_De_Escena_Generada/weights.pth
+models/Detector_De_Video_Generado.pth
+models/Detector_De_Rostro_Manipulado.safetensors
+models/Detector_De_Rostro_Sintetico.safetensors
+models/Detector_Temporal/
 
 # No necesarios en producción
 Catologo de videos/
 calibracion/
+resultados_eval/
+ev/
 tests/
 deploy/
 start.ps1
