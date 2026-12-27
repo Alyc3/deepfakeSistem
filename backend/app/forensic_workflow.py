@@ -151,8 +151,8 @@ def provenance() -> dict:
 def run_inference(data: bytes, mime: str, progress_callback=None) -> dict:
     # YuNet y las capturas de activaciones son compartidos: no mezclar solicitudes.
     with _inference_lock:
-        from app.model import predict_image, predict_video
-        from app.preprocessing import extract_frames
+        from app.model import VIDEO_FUSION, predict_image, predict_video
+        from app.preprocessing import extract_clip, extract_frames
         if mime.startswith("video/"):
             if progress_callback:
                 progress_callback("extracting", "Extrayendo fotogramas del video")
@@ -161,16 +161,18 @@ def run_inference(data: bytes, mime: str, progress_callback=None) -> dict:
                 raise HTTPException(422, "No se pudo decodificar el video preservado")
             if progress_callback:
                 progress_callback("inference", "Ejecutando los modelos sobre los fotogramas", total=len(frames))
-            return predict_video(frames, progress_callback=(
+            clip = extract_clip(data) if VIDEO_FUSION and "temporal_trace" in VIDEO_FUSION.detectors else None
+            return predict_video(frames, clip=clip, progress_callback=(
                 lambda current, total, second, face, signal: progress_callback(
                     "inference", f"Fotograma {current}/{total} · "
                     + (f"{second:.1f} s · " if second is not None else "")
-                    + (f"rostro detectado · face swap {signal:.1%}" if face else "sin rostro"),
+                    + ("sin rostro" if not face else "rostro examinado" if signal is None
+                       else f"rostro detectado · face swap {signal:.1%}"),
                     current=current, total=total, event_id=f"frame-{current}"
                 )
             ) if progress_callback else None, scene_callback=(
                 lambda current, total: progress_callback(
-                    "scene", f"Sonda de escena {current}/{total} · examinando el encuadre completo",
+                    "scene", f"Encuadre completo {current}/{total} · buscando rastros de generación",
                     current=current, total=total, event_id=f"scene-{current}"
                 )
             ) if progress_callback else None)

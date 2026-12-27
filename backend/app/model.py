@@ -8,8 +8,8 @@ from efficientnet_pytorch import EfficientNet
 from PIL import Image
 from torchvision import transforms
 
-from app import diffusion_model, explain, faceswap_model, scene_model
-from app.preprocessing import crop_largest_face
+from app import diffusion_model, explain, faceswap_model, fusion, scene_model, video_analysis
+from app.preprocessing import crop_largest_face, spread
 from app.video_rule import (
     DECISIVE_VIDEO_DETECTORS,
     SCENE_PROBES,
@@ -145,8 +145,7 @@ def _scene_probe(images, tokens=None):
     if not images:
         return None
     if len(images) > SCENE_PROBES:
-        step = len(images) // SCENE_PROBES
-        images = images[::step][:SCENE_PROBES]
+        images = [images[i] for i in spread(len(images), SCENE_PROBES)]
     scores = []
     for img in images:
         probability, activations = scene_model.score(img)
@@ -347,9 +346,8 @@ def _video_scene_probes(frames, pool, scene_callback=None, tokens=None):
     Devuelve [(índice, puntuación)]; una sonda que falla se omite. tokens: si
     se pasa un dict, guarda los de cada fotograma sondeado (clave: índice).
     """
-    picks = list(pool)
-    if len(picks) > SCENE_PROBES:
-        picks = picks[::len(picks) // SCENE_PROBES][:SCENE_PROBES]
+    pool = list(pool)
+    picks = [pool[i] for i in spread(len(pool), SCENE_PROBES)]
     readings = []
     for number, index in enumerate(picks, 1):
         if scene_callback:
@@ -364,7 +362,14 @@ def _video_scene_probes(frames, pool, scene_callback=None, tokens=None):
     return readings
 
 
-def predict_video(frames, progress_callback=None, scene_callback=None):
+# Ajuste de la fusión de detectores (models/fusion.json). Mientras no exista, el
+# dictamen de video sigue la regla de app.video_rule.
+VIDEO_FUSION = fusion.load()
+
+
+def predict_video(frames, progress_callback=None, scene_callback=None, clip=None):
+    if VIDEO_FUSION:
+        return video_analysis.predict(frames, clip, VIDEO_FUSION, progress_callback, scene_callback)
     gan_scores = []
     swap_scores = []
     diff_scores = []

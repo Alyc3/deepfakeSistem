@@ -441,6 +441,14 @@ Solo el detector de face swap, y solo en fotogramas con rostro, alimenta
 `suspicious_seconds`: los fotogramas que superan 0.6 y que el perito debería
 revisar a mano con su marca de tiempo.
 
+#### Fusión calibrada (detectores de 2025-2026)
+
+La regla anterior no basta con video moderno. `backend/app/fusion.py` la releva
+en cuanto existe `backend/models/fusion.json`: combina detectores recientes (video
+generado, rostro manipulado y rastro temporal) con pesos aprendidos de videos
+etiquetados. Modelos, licencias y procedimiento:
+[backend/models/README.md](backend/models/README.md#fusión-calibrada-de-video-candidatos-de-2025-2026).
+
 #### Calibración
 
 `python -m scripts.calibrate_catalog` (desde `backend/`, con la API

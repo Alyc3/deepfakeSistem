@@ -36,9 +36,10 @@ import numpy as np
 import torch
 from PIL import Image
 
-from app import diffusion_model, faceswap_model, scene_model
-
 logger = logging.getLogger("certiface.explain")
+
+# Los detectores se importan dentro de cada función: hacerlo aquí cargaría todos sus
+# pesos aunque el dictamen no los use.
 
 MAX_SIDE = 720          # lado mayor del mapa destacado
 JPEG_QUALITY = 82
@@ -165,6 +166,8 @@ def _undo_letterbox(cam, face_size):
     """
     if cam is None:
         return None
+    from app import faceswap_model
+
     size = faceswap_model.INPUT_SIZE
     w, h = face_size
     scale = size / max(w, h)
@@ -177,6 +180,8 @@ def _undo_letterbox(cam, face_size):
 
 def _faceswap_cam(face: Image.Image):
     """Detector De Face Swap (B7): hook en encoder.bn2 → [2560, 12, 12]."""
+    from app import faceswap_model
+
     captured = {}
     handle = faceswap_model.model.encoder.bn2.register_forward_hook(
         lambda _m, _i, output: captured.update(a=output)
@@ -204,6 +209,8 @@ def _tokens_to_grid(tokens: torch.Tensor):
 
 def _diffusion_cam(face: Image.Image):
     """Detector De Difusión Facial (SigLIP): tokens 14×14 vía post_layernorm."""
+    from app import diffusion_model
+
     captured = {}
     handle = diffusion_model.model.vision_model.post_layernorm.register_forward_hook(
         lambda _m, _i, output: captured.update(a=output)
@@ -246,7 +253,7 @@ class FacialCapture:
         return hook
 
     def __enter__(self):
-        # Import perezoso: app.model importa este módulo (evita el ciclo).
+        from app import diffusion_model, faceswap_model
         from app import model as gan_module
 
         anchors = (
@@ -367,6 +374,7 @@ def build_explanation(
     max_side=MAX_SIDE,
     quality=JPEG_QUALITY,
     scene_tokens=None,
+    frame_cams=None,
 ):
     """Construye el mapa de calor fusionado sobre el fotograma completo.
 
@@ -376,7 +384,8 @@ def build_explanation(
     inferencia (ver FacialCapture); si no se pasan, se recalculan con una
     pasada extra por cada modelo. scene_tokens: tokens que la sonda de escena
     ya produjo sobre este mismo encuadre (scene_model.score); sin ellos, la
-    sonda se ejecuta otra vez solo para el mapa. Devuelve el dict del campo "explanation" o
+    sonda se ejecuta otra vez solo para el mapa. frame_cams: mapas ya situados
+    sobre el encuadre completo ({clave: [alto, ancho]}). Devuelve el dict del campo "explanation" o
     None si ningún mapa pudo calcularse.
     """
     if frame.mode != "RGB":
@@ -405,10 +414,14 @@ def build_explanation(
         )
         cams[key] = canvas
 
+    cams.update({k: cam for k, cam in (frame_cams or {}).items() if k in weights})
+
     scene_weight = weights.get("scene_generated") if with_scene else None
     if scene_weight is not None and scene_weight >= SCENE_CAM_MIN_WEIGHT:
         try:
             if scene_tokens is None:
+                from app import scene_model
+
                 scene_tokens = scene_model.score(frame)[1]
             cam = _scene_cam(scene_tokens)
         except Exception:
