@@ -117,7 +117,9 @@ install_validation_handler(app)
 
 @app.exception_handler(SQLAlchemyError)
 async def database_error_handler(request: Request, error: SQLAlchemyError):
-    logger.error("Operación PostgreSQL rechazada: %s", type(error).__name__)
+    # SQLSTATE distingue una caída (08xxx) de un permiso o disparador (42501), sin exponer datos.
+    logger.error("Operación PostgreSQL rechazada: %s sqlstate=%s ruta=%s", type(error).__name__,
+                 getattr(getattr(error, "orig", None), "pgcode", None), request.url.path)
     return JSONResponse({"detail": "La base de datos no está disponible; no se confirmó la operación."}, status_code=503, headers={"Cache-Control": "no-store"})
 
 
