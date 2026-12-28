@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import json
 import platform
 import sys
@@ -37,6 +38,7 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 FRAMES = 32             # los del artículo
+BATCH = 8               # recortes por tanda en el programa oficial, para que quepa en 6 GB
 REAL_ORIGINALS = 40     # auténticos cuyo original se descarga (pesan ~60 MB cada uno)
 PARTS = ("oficial", "originales", "temporal")
 VARIANTS = {
@@ -97,10 +99,13 @@ class Official:
 
         if not crops:
             return {}
-        batch = self.torch.stack([self.prepare(Image.fromarray(c[:, :, ::-1])) for c in crops.values()]).to(self.device)
-        with self.torch.inference_mode(), self.torch.autocast(self.device, dtype=self.torch.bfloat16, enabled=self.device == "cuda"):
-            logits = self.model(batch).float()
-        return dict(zip(crops, (logits[:, 1] - logits[:, 0]).tolist()))
+        values, images = [], list(crops.values())
+        for start in range(0, len(images), BATCH):
+            batch = self.torch.stack([self.prepare(Image.fromarray(c[:, :, ::-1])) for c in images[start:start + BATCH]]).to(self.device)
+            with self.torch.inference_mode(), self.torch.autocast(self.device, dtype=self.torch.bfloat16, enabled=self.device == "cuda"):
+                logits = self.model(batch).float()
+            values += (logits[:, 1] - logits[:, 0]).tolist()
+        return dict(zip(crops, values))
 
 
 def fake_probability(scores) -> float:
@@ -200,6 +205,27 @@ def measure_temporal(path: Path, vectors: Path) -> dict:
             "heads": {name: [[round(v, 5) for v in row] for row in rows] for name, rows in outputs.items()}}
 
 
+def release_memory() -> None:
+    """Suelta los modelos de la parte anterior: sin sitio en la GPU, los siguientes irían a la CPU."""
+    import torch
+
+    from app import face_forgery_model, temporal_trace_model
+
+    face_forgery_model.load.cache_clear()
+    temporal_trace_model.load.cache_clear()
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def announce(name: str, device) -> None:
+    """Avisa si hay GPU y aun así el modelo quedó en la CPU, que es mucho más lenta."""
+    import torch
+
+    slow = torch.cuda.is_available() and torch.device(device).type == "cpu"
+    print(f"{name}: {device}" + (" · AVISO: no cabe en la GPU y tardará mucho más. Cierra otros programas y repite la orden." if slow else ""), flush=True)
+
+
 def load_done(store: Path) -> dict:
     rows = [json.loads(line) for line in store.read_text(encoding="utf-8").splitlines() if line.strip()] if store.is_file() else []
     return {row["file"]: row for row in rows if "error" not in row}
@@ -275,14 +301,24 @@ def main():
     (args.out / "equipo.json").write_text(json.dumps(machine, indent=2, ensure_ascii=False), encoding="utf-8")
     print("Equipo:", machine, flush=True)
 
+    from app import face_forgery_model, temporal_trace_model
+
     official, failed = None, 0
     for part in parts:
         store = args.out / f"{part}.jsonl"
         done = load_done(store)
         todo = [r for r in pending(part, manifest, args.limite) if r["archivo"] not in done]
         print(f"\n[{part}] {len(todo)} videos por medir", flush=True)
-        if todo and part != "temporal" and official is None:
+        if todo and part == "temporal":
+            official = None
+            release_memory()
+            announce("Detector temporal", temporal_trace_model.load()[-1])
+        elif todo and official is None:
+            release_memory()
+            # El nuestro va primero: solo usa la GPU si al cargarlo la encuentra desocupada.
+            announce("Nuestra versión de TwinD", face_forgery_model.load("face_synthesis")[1])
             official = Official(args.oficial)
+            announce("Programa oficial de TwinD", official.device)
             example = check_example(args.oficial, official)
             (args.out / "ejemplo.json").write_text(json.dumps(example, indent=2, ensure_ascii=False), encoding="utf-8")
         with store.open("a", encoding="utf-8", newline="\n") as stream:
