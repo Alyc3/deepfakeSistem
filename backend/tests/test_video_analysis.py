@@ -45,7 +45,7 @@ class SamplingTests(unittest.TestCase):
 
     def test_frames_cover_the_whole_video(self):
         for total in (10, 47, 71, 100):
-            frames = preprocessing.extract_frames(video(total))
+            frames, _ = preprocessing.read_video(video(total))
             self.assertEqual(len(frames), min(total, 24))
             self.assertLessEqual(shown(frames[0][0]), 1)
             self.assertAlmostEqual(shown(frames[-1][0]), total - 1, delta=1)
@@ -63,14 +63,27 @@ class SamplingTests(unittest.TestCase):
                 def __getattr__(self, name):
                     return getattr(self._cap, name)
             with mock.patch.object(preprocessing.cv2, "VideoCapture", Liar):
-                frames = preprocessing.extract_frames(video(90))
+                frames, moments = preprocessing.read_video(video(90))
             self.assertEqual(len(frames), 24, declared)
             self.assertAlmostEqual(shown(frames[-1][0]), 89, delta=1)
+            self.assertEqual([shown(images[0]) for images, _ in moments], [0, 45])
 
-    def test_clip_is_consecutive_and_garbage_is_empty(self):
-        self.assertEqual([shown(f) for f in preprocessing.extract_clip(video(40), 5)], [0, 1, 2, 3, 4])
-        self.assertEqual(preprocessing.extract_frames(b"no es un video"), [])
-        self.assertEqual(preprocessing.extract_clip(b"no es un video"), [])
+    def test_moments_take_every_fourth_frame_and_never_overlap(self):
+        self.assertEqual(preprocessing.moment_indices(31, 4), [list(range(0, 31, 4))])
+        self.assertEqual([m[0] for m in preprocessing.moment_indices(3000, 4)], [0, 750, 1500, 2250])
+        for total in range(1, 200):
+            moments = preprocessing.moment_indices(total, 4)
+            self.assertEqual({len(m) for m in moments}, {8})
+            self.assertLess(moments[-1][-1], total)
+            self.assertTrue(all(b[0] - a[0] >= preprocessing.CLIP for a, b in zip(moments, moments[1:])))
+        self.assertEqual(preprocessing.moment_indices(0, 4), [])
+
+    def test_moments_are_read_with_their_second_and_garbage_is_empty(self):
+        _, moments = preprocessing.read_video(video(125))
+        self.assertEqual([[shown(f) for f in images] for images, _ in moments],
+                         [list(range(start, start + 29, 4)) for start in (0, 31, 62, 93)])
+        self.assertEqual([second for _, second in moments], [0.0, 3.1, 6.2, 9.3])
+        self.assertEqual(preprocessing.read_video(b"no es un video"), ([], []))
 
 
 @unittest.skipUnless(HAS_MODELS, "requiere torch, timm y OpenCV")
@@ -86,12 +99,10 @@ class DetectorInputTests(unittest.TestCase):
         np.testing.assert_allclose(placed / face.width, (template + 0.15) / 1.3, atol=0.01)
         self.assertIsNone(face_forgery_model.align(Image.new("RGB", (64, 48)), np.zeros((5, 2), np.float32)))
 
-    def test_temporal_clip_takes_every_fourth_frame(self):
-        clip = [Image.new("RGB", (320, 180), (i * 8,) * 3) for i in range(31)]
-        frames = temporal_trace_model.clip_frames(clip)
+    def test_temporal_frames_are_square_and_keep_their_order(self):
+        frames = temporal_trace_model.clip_frames([Image.new("RGB", (320, 180), (i * 30,) * 3) for i in range(8)])
         self.assertEqual(frames.shape, (8, 256, 256, 3))
-        np.testing.assert_allclose(frames.mean((1, 2, 3)), [i * 8 for i in range(0, 31, 4)], atol=1.5)
-        self.assertEqual(temporal_trace_model.clip_frames(clip[:5]).shape, (8, 256, 256, 3))
+        np.testing.assert_allclose(frames.mean((1, 2, 3)), [i * 30 for i in range(8)], atol=1.5)
 
     def test_adapters_are_merged_into_plain_weights(self):
         torch.manual_seed(0)
@@ -167,16 +178,17 @@ class WorkflowTests(unittest.TestCase):
         from app.forensic_workflow import run_inference
         events = []
 
-        def predict(frames, clip, fusion, notify):
+        def predict(frames, moments, fusion, notify):
             notify("face", 13, 24, 2.0)
-            notify("temporal", 1, 1, 0.0)
+            notify("temporal", 2, 4, 31.2)
             notify("scene", 1, 3, None)
-            return {"frames": len(frames), "clip": len(clip)}
+            return {"frames": len(frames), "moments": len(moments)}
         with mock.patch.object(video_analysis, "predict", predict):
             result = run_inference(video(40), lambda stage, message, **options: events.append((stage, message, options)))
-        self.assertEqual(result, {"frames": 24, "clip": 31})
+        self.assertEqual(result, {"frames": 24, "moments": 1})
         self.assertEqual([e[0] for e in events], ["extracting", "inference", "inference", "inference", "scene"])
         self.assertEqual(events[2][1], "Rostro 13/24 · buscando manipulación o síntesis · 2.0 s")
+        self.assertEqual(events[3][1], "Momento 2/4 · buscando la cadencia de los generadores · 31.2 s")
         self.assertEqual(len({e[2]["event_id"] for e in events[2:]}), 3)
 
 
@@ -223,7 +235,7 @@ class PredictTests(unittest.TestCase):
                 (data / label / "v.avi").write_bytes(video(30))
             asked = []
 
-            def measure(frames, clip, detectors):
+            def measure(frames, moments, detectors):
                 asked.append(detectors)
                 return {"readings": {k: [1.0] for k in detectors}, "indices": {k: [0] for k in detectors},
                         "seconds": {k: 1 for k in detectors}, "faces": [], "failed": {}}

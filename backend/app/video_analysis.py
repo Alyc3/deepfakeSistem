@@ -41,15 +41,15 @@ def preload(detectors) -> None:
             {"temporal_trace": temporal_trace_model, "scene_generated": scene_model}[key].load()
 
 
-def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
+def measure(frames, moments, detectors, notify=None, keep=None) -> dict:
     """Lecturas crudas de cada detector.
 
-    frames: [(imagen, segundo)] repartidos por el video; clip: fotogramas
-    consecutivos del inicio, solo para el detector temporal. notify(etapa, actual,
+    frames y moments son los de preprocessing.read_video: [(imagen, segundo)] y, solo
+    para el detector temporal, [(imágenes, segundo)]. notify(etapa, actual,
     total, segundo) informa del avance; las etapas son "face", "temporal" y "scene".
     keep: dict donde guardar las activaciones con que se dibujan los mapas de calor.
 
-    Devuelve `readings` {clave: [valor, …]}, `indices` {clave: [fotograma, …]},
+    Devuelve `readings` {clave: [valor, …]}, `indices` {clave: [fotograma o momento, …]},
     `faces` (un dict por fotograma con rostro), `seconds` (coste por detector) y
     `failed` {clave: fotogramas que dieron error}, para no confundirlo con "sin señal".
     """
@@ -62,11 +62,11 @@ def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
             faces.append({"index": i, "bbox": bbox, "side": round(min(found[0][2:])), "fraction": round(area, 4),
                           "landmarks": found[1]})
 
-    def record(key, picks, read, stage, before=0, overall=None):
+    def record(key, picks, read, stage, before=0, overall=None, source=frames):
         started, readings[key], indices[key] = time.perf_counter(), [], []
         for number, (i, item) in enumerate(picks, before + 1):
             if notify:
-                notify(stage, number, overall or len(picks), frames[i][1])
+                notify(stage, number, overall or len(picks), source[i][1])
             try:
                 value = read(i, item)
             except Exception:
@@ -94,7 +94,9 @@ def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
             record(key, list(aligned.items()), read_face, "face", order * len(aligned), len(facial) * len(aligned))
 
     if "temporal_trace" in detectors:
-        record("temporal_trace", [(0, clip)] if clip else [], lambda _i, images: temporal_trace_model.score(images), "temporal")
+        moments = moments or []
+        record("temporal_trace", [(k, images) for k, (images, _second) in enumerate(moments)],
+               lambda _k, images: temporal_trace_model.score(images), "temporal", source=moments)
 
     if "scene_generated" in detectors:
         dominated = {f["index"] for f in faces if f["fraction"] > CONTEXT_FACE_MAX_FRACTION}
@@ -111,10 +113,10 @@ def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
     return {"readings": readings, "indices": indices, "faces": faces, "seconds": seconds, "failed": failed}
 
 
-def predict(frames, clip, fusion, notify=None) -> dict:
+def predict(frames, moments, fusion, notify=None) -> dict:
     """Dictamen del video, con sus señales y mapas de calor."""
     keep = {}
-    measured = measure(frames, clip, fusion.detectors, notify, keep)
+    measured = measure(frames, moments, fusion.detectors, notify, keep)
     readings, indices = measured["readings"], measured["indices"]
     signals = video_signals(readings)
     label, confidence, caveat = fusion.verdict(signals)

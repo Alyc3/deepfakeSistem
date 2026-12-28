@@ -2,8 +2,8 @@
 
 CaDet (Show Lab, NUS, 2026): los generadores decodifican los fotogramas por
 grupos, y esa cadencia deja un rastro que el video de cámara no tiene. Dos
-modelos DINOv3 ViT-L/16 miran 8 fotogramas del primer segundo: uno entrenado con
-ese rastro y otro con el contenido.
+modelos DINOv3 ViT-L/16 miran 8 fotogramas de un mismo segundo: uno entrenado con
+ese rastro y otro con el contenido. Se repite en varios momentos del video.
 
 https://github.com/showlab/vae-rhythm — código MIT. Pesos bajo la licencia de DINOv3
 (Meta): permite investigar y derivar, y obliga a reconocer su uso al publicar.
@@ -28,7 +28,6 @@ from app.detector_runtime import MODELS, load_mapped, logger, pick_device
 
 FOLDER = MODELS / "Detector_Temporal"
 FILES = tuple(FOLDER / name for name in ("artifact.safetensors", "semantic.safetensors", "calibration.json"))
-CLIP = 31                       # fotogramas consecutivos que necesita
 _BLOCKS = (8, 12, 16)           # bloques cuyas estadísticas alimentan la cabeza de artefactos
 _MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 _STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
@@ -90,12 +89,9 @@ def available() -> bool:
 
 
 def clip_frames(frames: list[Image.Image]) -> np.ndarray:
-    """Preparación de CaDet: 8 fotogramas de 256 px, con su paso por JPEG. uint8 [8, 256, 256, 3]."""
-    picked = frames[::2][:16]
-    if len(picked) < 16:
-        picked = [picked[i] for i in np.round(np.linspace(0, len(picked) - 1, 16)).astype(int)]
+    """Preparación de CaDet: fotogramas de 256 px, con su paso por JPEG. uint8 [T, 256, 256, 3]."""
     out = []
-    for image in picked[::2]:
+    for image in frames:
         side = min(image.size)
         x, y = (image.width - side) // 2, (image.height - side) // 2
         square = image.convert("RGB").crop((x, y, x + side, y + side)).resize((256, 256), Image.BICUBIC)
@@ -112,7 +108,8 @@ def _tensor(frames: np.ndarray) -> torch.Tensor:
 
 @torch.inference_mode()
 def score(frames: list[Image.Image]) -> float:
-    """Puntuación del clip, en desviaciones típicas sobre los videos auténticos de los autores."""
+    """Puntuación de un momento (los 8 fotogramas de preprocessing.moment_indices), en
+    desviaciones típicas sobre los videos auténticos de los autores."""
     artifact, semantic, calibration, device = load()
     clip = clip_frames(frames)
     heads, fusion = calibration["heads"], calibration["fusion"]

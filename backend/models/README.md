@@ -14,7 +14,7 @@ documentación, informes periciales y comunicación del equipo. Solo se analizan
 | **Detector Facial YuNet** | — | — | YuNet (ONNX) | Localiza el rostro más grande y sus cinco puntos | `Detector_Facial_YuNet.onnx` (227 KB) | MIT |
 | **Detector De Rostro Manipulado** | `face_forgery` | ROSTRO | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Intercambio o reanimación: 12 rostros alineados | `Detector_De_Rostro_Manipulado.safetensors` (1,3 GB) | MIT |
 | **Detector De Rostro Sintético** | `face_synthesis` | ROSTRO SINTÉTICO | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Rostros generados por completo: los mismos 12 | `Detector_De_Rostro_Sintetico.safetensors` (1,3 GB) | CC BY-NC 4.0, acceso con cuenta |
-| **Detector Temporal** | `temporal_trace` | RASTRO TEMPORAL | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | El ritmo entre fotogramas: 8 del primer segundo | `Detector_Temporal/` (2,4 GB) | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
+| **Detector Temporal** | `temporal_trace` | RASTRO TEMPORAL | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | El ritmo entre fotogramas: 4 momentos de un segundo | `Detector_Temporal/` (2,4 GB) | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
 | **Sonda De Escena Generada** | `scene_generated` | ESCENA | SigLIP2-SO400M + DINOv2-L | Generación en el encuadre completo: 3 encuadres | `Sonda_De_Escena_Generada/` (2,9 GB) | MIT |
 
 Las claves aparecen en `models` (la señal de cada detector) y en `explanation.weights` (la
@@ -96,12 +96,12 @@ y, como sus derivados, no admite uso comercial.
 ```mermaid
 flowchart TD
     A[Video recibido] --> B[24 fotogramas repartidos<br/>con marca de tiempo]
-    A --> C[Primer segundo<br/>fotogramas consecutivos]
+    A --> C[4 momentos<br/>de un segundo]
     B --> Y[Detector Facial YuNet<br/>localiza y endereza el rostro]
     Y --> D1[Rostro Manipulado<br/>media de 12 rostros]
     Y --> D2[Rostro Sintético<br/>media de 12 rostros]
     B --> D4[Escena Generada<br/>mediana de 3 encuadres]
-    C --> D3[Detector Temporal<br/>una lectura]
+    C --> D3[Detector Temporal<br/>media de 4 momentos]
     D1 --> F{Fusión calibrada<br/>probabilidad conjunta}
     D2 --> F
     D3 --> F
@@ -115,8 +115,8 @@ flowchart TD
 
 El archivo se valida (MP4, MOV, AVI, MKV o WebM; ≤ 10 MB). Cualquier otro formato se rechaza
 con HTTP 415, y una fotografía declarada como video, con 422. Se extraen hasta **24
-fotogramas** repartidos por toda la línea de tiempo, con su marca de tiempo, y los primeros
-fotogramas consecutivos para el Detector Temporal. Si OpenCV no puede decodificar el video,
+fotogramas** repartidos por toda la línea de tiempo, con su marca de tiempo, y 4 momentos
+de un segundo para el Detector Temporal. Si OpenCV no puede decodificar el video,
 el análisis se detiene con HTTP 422: nunca se dictamina sobre material ilegible.
 
 > **Cadena de custodia.** La aplicación web calcula la huella SHA-256 del material y la

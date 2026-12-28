@@ -394,7 +394,7 @@ aprendidos de 400 videos etiquetados (`backend/models/fusion.json`):
 |---|---|---|---|
 | **Rostro manipulado** (GenD) | `face_forgery` | Intercambio o reanimación del rostro | 12 rostros alineados |
 | **Rostro sintético** (TwinD) | `face_synthesis` | Rostros generados por completo | Los mismos 12 rostros |
-| **Rastro temporal** (CaDet) | `temporal_trace` | La cadencia que dejan los generadores entre fotogramas | 8 fotogramas del primer segundo |
+| **Rastro temporal** (CaDet) | `temporal_trace` | La cadencia que dejan los generadores entre fotogramas | 4 momentos de 1 segundo |
 | **Escena generada** (SigLIP2 + DINOv2) | `scene_generated` | Rastros de generación en el encuadre completo | 3 encuadres |
 
 La probabilidad conjunta decide: por encima de `fake_above` es **MANIPULADO**, por debajo
@@ -472,8 +472,8 @@ fallo aquí nunca afecta al dictamen.
 localiza el rostro más grande y sus cinco puntos, con los que `face_forgery_model.align` lo
 endereza como en el entrenamiento de los detectores.
 
-**Extracción.** `extract_frames` reparte hasta 24 fotogramas por **todo** el video, aunque
-el contenedor declare mal su duración, y `extract_clip` toma los 31 primeros consecutivos
+**Extracción.** `read_video` toma en una sola pasada hasta 24 fotogramas repartidos por
+**todo** el video, aunque el contenedor declare mal su duración, y 4 momentos de un segundo
 para el detector temporal. Si OpenCV no puede decodificar el video, el endpoint responde
 **422** con la causa.
 
@@ -697,9 +697,9 @@ es `completed` (con el resultado) o `failed`.
   armamentística documentada del campo, no una peculiaridad de este proyecto;
   la aplicación muestra este aviso junto a cada resultado.
 - **Espera un rostro.** Si YuNet no encuentra ninguno, el dictamen se apoya solo
-  en el encuadre y el primer segundo, lo advierte y marca `faces_detected: 0`.
+  en el encuadre y el detector temporal, lo advierte y marca `faces_detected: 0`.
 - **Muestreo limitado.** Se extraen hasta 24 fotogramas repartidos y se leen 12
-  rostros y 3 encuadres; el detector temporal solo ve el primer segundo. Una
+  rostros y 3 encuadres; el detector temporal ve 4 momentos de un segundo. Una
   manipulación breve puede quedar fuera.
 - **Sensibilidad a la compresión.** Recompresiones fuertes del video alteran
   los artefactos que el modelo usa como señal y pueden sesgar el veredicto en
@@ -724,5 +724,5 @@ es `completed` (con el resultado) o `failed`.
 | «Solo se admiten videos» (HTTP 415) | El archivo no es MP4, MOV, AVI, MKV ni WebM. Las fotografías no se analizan. |
 | Muchos videos quedan en INDICIOS | El sistema solo se pronuncia donde alcanza la precisión exigida al calibrar (`--precision` de `scripts/fit_fusion.py`). Bajarla da más dictámenes y más errores. |
 | El video no se puede decodificar (HTTP 422) | El códec no lo soporta OpenCV. Recodifica a MP4/H.264, por ejemplo: `ffmpeg -i entrada -c:v libx264 -crf 23 salida.mp4`. |
-| El análisis de un video tarda | En CPU son varios minutos: 24 lecturas de rostro, el primer segundo y 3 encuadres. La interfaz espera hasta 15 minutos. |
+| El análisis de un video tarda | En CPU son varios minutos: 24 lecturas de rostro, 4 momentos y 3 encuadres. La interfaz espera hasta 15 minutos. |
 | La vista previa aparece en blanco | El formato del contenedor de video no lo soporta el navegador (por ejemplo, ciertos `.mkv`). El análisis sigue funcionando: la vista previa y la inferencia son independientes. |

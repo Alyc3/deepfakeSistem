@@ -151,27 +151,27 @@ def provenance() -> dict:
 def run_inference(data: bytes, progress_callback=None) -> dict:
     notify = progress_callback or (lambda *args, **options: None)
     texts = {"face": ("inference", "Rostro {}/{} · buscando manipulación o síntesis"),
-             "temporal": ("inference", "Primer segundo del video · buscando la cadencia de los generadores"),
+             "temporal": ("inference", "Momento {}/{} · buscando la cadencia de los generadores"),
              "scene": ("scene", "Encuadre completo {}/{} · buscando rastros de generación")}
 
     def on_reading(kind, current, total, second):
         stage, message = texts[kind]
-        at = f" · {second:.1f} s" if second is not None and kind != "temporal" else ""
+        at = f" · {second:.1f} s" if second is not None else ""
         notify(stage, message.format(current, total) + at, current=current, total=total, event_id=f"{kind}-{current}")
 
     # YuNet es compartido: no mezclar solicitudes.
     with _inference_lock:
         from app import fusion, video_analysis
-        from app.preprocessing import extract_clip, extract_frames
+        from app.preprocessing import read_video
 
         notify("extracting", "Extrayendo fotogramas del video")
-        frames = extract_frames(data)
+        frames, moments = read_video(data)
         if not frames:
             raise HTTPException(422, "No se pudo decodificar el video preservado")
         if len(frames) == 1:   # OpenCV también abre fotografías, aunque se envíen como video
             raise HTTPException(422, "La evidencia no es un video: contiene una sola imagen")
         notify("inference", f"{len(frames)} fotogramas extraídos; ejecutando los detectores")
-        return video_analysis.predict(frames, extract_clip(data), fusion.load(), on_reading)
+        return video_analysis.predict(frames, moments, fusion.load(), on_reading)
 
 
 def analyze_and_archive(db, case, evidence, perito, progress_callback=None):

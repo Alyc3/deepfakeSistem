@@ -32,7 +32,8 @@ DETECTORS = ("face_forgery", "face_synthesis", "temporal_trace", "scene_generate
 # Lecturas por video de los detectores más lentos. Con 16 y 4 el acierto es el mismo
 # (diferencia de AUC −0,000, IC 95 % ±0,008, en 400 videos) y tardan un tercio más.
 FACE_FRAMES, SCENE_FRAMES = 12, 3
-READINGS = {"face_forgery": FACE_FRAMES, "face_synthesis": FACE_FRAMES, "scene_generated": SCENE_FRAMES}
+MOMENTS = 4   # momentos del video que lee el detector temporal
+READINGS = {"face_forgery": FACE_FRAMES, "face_synthesis": FACE_FRAMES, "temporal_trace": MOMENTS, "scene_generated": SCENE_FRAMES}
 
 CAVEAT_INCONCLUSIVE = (
     "Las señales de los detectores no bastan para un dictamen: la probabilidad "

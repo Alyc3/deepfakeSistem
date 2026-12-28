@@ -8,9 +8,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from app.fusion import spread
+from app.fusion import MOMENTS, spread
 
 logger = logging.getLogger("certiface.preprocessing")
+
+CLIP = 31   # fotogramas consecutivos que abarca un momento del detector temporal
 
 # Detector de rostros YuNet (DNN). OpenCV 5 eliminó el clásico
 # CascadeClassifier, así que la detección usa este modelo ONNX, que además es
@@ -72,32 +74,46 @@ def _to_pil(frame) -> Image.Image:
 
 
 def _read_at(cap, targets):
-    """[(índice, fotograma BGR)] de las posiciones pedidas y cuántos se leyeron.
+    """({índice: fotograma BGR} de las posiciones pedidas, cuántos se leyeron).
 
     grab() salta los fotogramas que no interesan; retrieve() solo convierte los pedidos.
     """
-    wanted, found, count = set(targets), [], 0
+    wanted, found, count = set(targets), {}, 0
     last = max(wanted, default=-1)
     while count <= last and cap.grab():
         if count in wanted:
             ok, frame = cap.retrieve()
             if not ok:
                 break
-            found.append((count, frame))
+            found[count] = frame
         count += 1
     return found, count
 
 
-def extract_frames(video_bytes: bytes, max_frames: int = 24):
-    """Extrae hasta max_frames fotogramas repartidos por TODO el video.
+def moment_indices(total: int, moments: int) -> list[list[int]]:
+    """Los 8 fotogramas que lee el detector temporal en cada momento, de un video de `total`.
 
-    Devuelve una lista de tuplas (imagen PIL en RGB, segundo del video o None
-    si no hay fps); vacía si OpenCV no pudo abrir o decodificar el video.
+    Un momento son CLIP fotogramas consecutivos, de los que toma uno de cada cuatro. El primero
+    empieza con el video y los demás se reparten sin solaparse: un video corto da menos momentos.
+    """
+    if total <= 0:
+        return []
+    moments = max(1, min(moments, total // CLIP))
+    offsets = list(range(0, min(total, CLIP), 2))
+    offsets = [offsets[i] for i in np.round(np.linspace(0, len(offsets) - 1, 16)).astype(int)][::2]
+    return [[total * k // moments + offset for offset in offsets] for k in range(moments)]
 
-    La duración declarada no es fiable: los .webm de mensajería no la traen y
-    otros contenedores exageran. Si falta o no se alcanza, se cuentan los
-    fotogramas de verdad y se vuelve a muestrear, para no dictaminar mirando
-    solo el comienzo.
+
+def read_video(video_bytes: bytes, max_frames: int = 24, moments: int = MOMENTS):
+    """(fotogramas, momentos) del video, en una sola pasada.
+
+    fotogramas: hasta max_frames (imagen PIL en RGB, segundo o None si no hay fps), repartidos
+    por TODO el video. momentos: (8 imágenes, segundo) para el detector temporal. Ambas listas
+    van vacías si OpenCV no pudo abrir o decodificar el video.
+
+    La duración declarada no es fiable: los .webm de mensajería no la traen y otros
+    contenedores exageran. Si falta o no se alcanza, se cuentan los fotogramas de verdad y se
+    vuelve a muestrear, para no dictaminar mirando solo el comienzo.
     """
     with _opened_video(video_bytes) as cap:
         if not cap.isOpened():
@@ -106,7 +122,7 @@ def extract_frames(video_bytes: bytes, max_frames: int = 24):
                 "Posible códec o contenedor no soportado.",
                 len(video_bytes),
             )
-            return []
+            return [], []
 
         declared = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -116,25 +132,28 @@ def extract_frames(video_bytes: bytes, max_frames: int = 24):
             int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), fps, declared,
         )
 
-        found, read = _read_at(cap, spread(declared, max_frames)) if declared > 0 else ([], 0)
-        if declared <= 0 or len(found) < min(declared, max_frames):
+        def sample(total):
+            spaced, clips = spread(total, max_frames), moment_indices(total, moments)
+            found, read = _read_at(cap, {*spaced, *(i for clip in clips for i in clip)})
+            complete = len(found) == len({*spaced, *(i for clip in clips for i in clip)})
+            return spaced, clips, found, read, complete
+
+        spaced, clips, found, read, complete = sample(max(declared, 0))
+        if declared <= 0 or not complete:
             if declared <= 0:
                 while cap.grab():
                     read += 1
             if read and cap.set(cv2.CAP_PROP_POS_FRAMES, 0):
-                found, _ = _read_at(cap, spread(read, max_frames))
+                spaced, clips, found, _, _ = sample(read)
 
         if not found:
             logger.error(
                 "El video se abrió pero no se pudo decodificar ningún fotograma "
                 "(leídos %d). Códec de video probablemente no soportado.", read,
             )
-        else:
-            logger.info("Extraídos %d fotogramas, del %d al %d", len(found), found[0][0], found[-1][0])
-        return [(_to_pil(frame), round(index / fps, 1) if fps > 0 else None) for index, frame in found]
+        images = {index: _to_pil(frame) for index, frame in found.items()}
 
-
-def extract_clip(video_bytes: bytes, count: int = 31) -> list[Image.Image]:
-    """Primeros `count` fotogramas CONSECUTIVOS (los pide el detector temporal)."""
-    with _opened_video(video_bytes) as cap:
-        return [_to_pil(frame) for _, frame in _read_at(cap, range(count))[0]] if cap.isOpened() else []
+        def second(index):
+            return round(index / fps, 1) if fps > 0 else None
+        return ([(images[i], second(i)) for i in spaced if i in images],
+                [([images[i] for i in clip if i in images], second(clip[0])) for clip in clips if clip[0] in images])
