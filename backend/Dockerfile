@@ -34,11 +34,13 @@ RUN pip install --user -r requirements.txt
 
 # Pesos de terceros desde sus fuentes oficiales (scripts/fetch_models.py).
 # Va ANTES de copiar el código: así un cambio en app/ no invalida esta capa
-# ni vuelve a descargar 2.6 GB. Se borra la caché de descargas en la misma
+# ni vuelve a descargar 7.5 GB. Se borra la caché de descargas en la misma
 # capa: el checkpoint original de la sonda (~2.1 GB) solo sirve para convertir.
 COPY --chown=user models ./models
 COPY --chown=user scripts/fetch_models.py ./scripts/fetch_models.py
-RUN python scripts/fetch_models.py \
+# TwinD pide cuenta de Hugging Face: el token llega como secreto del build y no queda en la imagen.
+RUN --mount=type=secret,id=hf_token,uid=1000 \
+    HF_TOKEN="$(cat /run/secrets/hf_token 2>/dev/null || true)" python scripts/fetch_models.py \
  && rm -rf /home/user/.cache/huggingface \
  && find models -name ".cache" -type d -prune -exec rm -rf {} +
 

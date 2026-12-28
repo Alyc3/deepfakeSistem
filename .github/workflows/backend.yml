@@ -134,7 +134,7 @@ jobs:
             --exclude='models/Detector_De_Rostro_Manipulado.safetensors' \
             --exclude='models/Detector_De_Rostro_Sintetico.safetensors' \
             --exclude='models/Detector_Temporal/' \
-            --exclude='resultados_eval/' \
+            --exclude='resultados_eval*/' \
             backend/ "oracle:$APP_DIR/"
 
       - name: Reconstruir y reiniciar

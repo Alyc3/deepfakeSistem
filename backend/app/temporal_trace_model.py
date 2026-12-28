@@ -24,7 +24,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torch import nn
 
-from app.detector_runtime import MODELS, logger, pick_device
+from app.detector_runtime import MODELS, logger, pick_device, release_memory
 
 FOLDER = MODELS / "Detector_Temporal"
 FILES = tuple(FOLDER / name for name in ("artifact.safetensors", "semantic.safetensors", "calibration.json"))
@@ -81,8 +81,10 @@ def _load():
     models = []
     for kind, path in ((ArtifactPath, FILES[0]), (SemanticPath, FILES[1])):
         model = kind()
-        model.load_state_dict({k: v.float() for k, v in load_file(path).items()})
+        # Con el archivo ya en fp32, los pesos se usan mapeados desde el disco, sin copiarlos.
+        model.load_state_dict({k: v.float() for k, v in load_file(path).items()}, assign=True)
         models.append(model.to(device).eval())
+    release_memory()
     logger.info("Detector temporal (CaDet) cargado en %s", device)
     return *models, json.loads(FILES[2].read_text(encoding="utf-8")), device
 

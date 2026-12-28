@@ -71,6 +71,6 @@ sudo chmod 700 .secrets
 sudo chmod 600 .secrets/manifest-signing.pem
 
 # --- 5. Primer despliegue ------------------------------------------------------
-say "Construyendo la imagen (la primera vez descarga ~2.6 GB de modelos: 15-30 min)"
+say "Construyendo la imagen (la primera vez descarga ~7.5 GB de modelos: 30-50 min)"
 bash deploy/oracle/deploy.sh
 say "API pública: https://${DOMAIN}"

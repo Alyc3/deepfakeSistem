@@ -28,7 +28,8 @@ models/Detector_Temporal/
 # No necesarios en producción
 Catologo de videos/
 calibracion/
-resultados_eval/
+resultados_eval*/
+models/README.md
 ev/
 tests/
 deploy/

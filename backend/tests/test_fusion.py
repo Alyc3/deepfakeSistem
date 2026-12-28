@@ -41,6 +41,12 @@ class FusionTests(unittest.TestCase):
         self.assertEqual(fusion.verdict({"video_generated": -3.0, "face_forgery": None})[2], CAVEAT_NO_FACE)
         self.assertEqual(fusion.verdict({"video_generated": None, "face_forgery": None})[0], "Suspect")
 
+    def test_one_anomalous_reading_cannot_give_near_certainty(self):
+        fusion = fitted(face_forgery=1.0, scene_generated=1.0)
+        self.assertEqual(fusion.probability({"face_forgery": 500.0, "scene_generated": 0.0}),
+                         fusion.probability({"face_forgery": 3.0, "scene_generated": 0.0}))
+        self.assertLess(fusion.probability({"face_forgery": 500.0, "scene_generated": -1.0}), 0.9)
+
     def test_weightless_detectors_do_not_run_and_bad_files_are_rejected(self):
         self.assertEqual(fitted(video_generated=1.0, scene_generated=0.0).detectors, ("video_generated",))
         with self.assertRaises(ValueError):
@@ -105,6 +111,34 @@ class FitTests(unittest.TestCase):
         for i in range(5):
             self.assertEqual(((part == i) & (self.y == 0)).sum(), 8)
             self.assertEqual(((part == i) & (self.y == 1)).sum(), 15)
+
+    def test_a_person_is_never_split_between_folds(self):
+        people = np.array([f"p{i}" if label == 0 else f"q{i % 13}" for i, label in enumerate(self.y)])
+        people[0] = "q0"                                            # sale en un auténtico y en varios falsos
+        part = F.folds(self.y, 5, self.rng, people)
+        for person in set(people):
+            self.assertEqual(len(set(part[people == person])), 1)
+        for i in range(5):
+            self.assertGreater(((part == i) & (self.y == 1)).sum(), 8)
+            self.assertGreater(((part == i) & (self.y == 0)).sum(), 5)
+
+    def test_manifest_groups_the_validation_and_splits_the_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, manifest = self.write(folder, separation=2.5), Path(folder) / "manifiesto.csv"
+            lines = [f"{i},{'q%d' % (i % 13) if label else ''},{'a' if i % 2 else 'b'}" for i, label in enumerate(self.y)]
+            manifest.write_text("\n".join(["sha256,persona,grupo", *lines]), encoding="utf-8")
+            summary = F.run(path, manifiesto=manifest, salida=Path(folder) / "otra")
+            self.assertEqual((summary["personas"], set(summary["por_grupo"])), (40 + 13, {"a", "b"}))
+            self.assertTrue((Path(folder) / "otra" / "fusion.json").is_file())
+            self.assertFalse((Path(folder) / "fusion.json").exists())
+            manifest.write_text("sha256,persona\n0,x", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                F.run(path, manifiesto=manifest)
+
+    def test_readings_beyond_production_are_not_used(self):
+        self.assertEqual(len(F.as_production({"face_forgery": [0.0] * 16})["face_forgery"]), 12)
+        self.assertEqual(F.as_production({"scene_generated": [1, 2, 3, 4], "temporal_trace": [5]}),
+                         {"scene_generated": [1, 3, 4], "temporal_trace": [5]})
 
     def test_too_few_videos_is_an_explicit_error(self):
         self.y = np.r_[np.zeros(3, int), np.ones(3, int)]

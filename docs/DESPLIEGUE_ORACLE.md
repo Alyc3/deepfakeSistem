@@ -33,7 +33,21 @@ git push (main) ──► GitHub Actions ──► pruebas ──► rsync por S
 
 Lo que **solo existe en la VM** y el pipeline nunca toca: `backend/.env`
 (variables de entorno), `backend/.secrets/manifest-signing.pem` (clave privada
-de firma) y `deploy/oracle/.env` (dominio, lo escribe `setup.sh`).
+de firma), `backend/.secrets/hf_token` (token de Hugging Face) y
+`deploy/oracle/.env` (dominio, lo escribe `setup.sh`).
+
+### Token de Hugging Face (una sola vez)
+
+El detector TwinD se descarga con una cuenta que haya aceptado sus condiciones en
+<https://huggingface.co/yermandy/TwinD>. Crea un token de **solo lectura** en
+<https://huggingface.co/settings/tokens> y guárdalo en la VM; al pegarlo no se muestra:
+
+```powershell
+ssh -t -i $env:USERPROFILE\.ssh\oracle-certiface ubuntu@157.151.202.23 'read -rs -p Token: t && printf %s $t | sudo tee ~/certiface/.secrets/hf_token > /dev/null && echo Guardado'
+```
+
+Solo se usa al construir la imagen y no queda dentro de ella. Sin él, la construcción
+se detiene y sigue funcionando la versión anterior.
 
 ## Preparar una VM nueva (una sola vez)
 
@@ -51,7 +65,7 @@ de firma) y `deploy/oracle/.env` (dominio, lo escribe `setup.sh`).
    cd ~/certiface && bash deploy/oracle/setup.sh
    ```
    Instala Docker, abre 80/443, fija el dominio `<ip-con-guiones>.sslip.io` y
-   hace el primer despliegue (15-30 min: descarga ~2.6 GB de modelos).
+   hace el primer despliegue (30-50 min: descarga ~7.5 GB de modelos).
 
 Después, todo despliegue lo hace GitHub Actions.
 
@@ -95,7 +109,8 @@ Después, todo despliegue lo hace GitHub Actions.
    queda igual que el repositorio, salvo los secretos y datos locales, que se
    excluyen.
 3. **Reconstrucción:** `deploy/oracle/deploy.sh` construye la imagen (los
-   modelos quedan en caché; solo cambia la capa del código, ~1-2 min) y
+   modelos quedan en caché salvo que cambien `models/`, `requirements.txt` o
+   `scripts/fetch_models.py`; si solo cambia el código, ~1-2 min) y
    reinicia los contenedores. La API anterior sigue atendiendo mientras se
    construye la imagen; al reiniciar hay 1-3 min sin servicio mientras se
    cargan los modelos.

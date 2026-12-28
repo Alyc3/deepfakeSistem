@@ -41,25 +41,38 @@ tiempo de ejecución.
 > `python scripts/fetch_models.py` desde `backend/` — descarga de las fuentes
 > oficiales listadas abajo y aplica las mismas conversiones.
 
-## Fusión Calibrada De Video (Candidatos De 2025-2026)
+## Fusión Calibrada De Video (Vigente)
 
-Los modelos anteriores fallan con video moderno: sobre 116 videos de redes (41
-auténticos, 75 manipulados) la regla de umbrales acertó el 52,6 %. La fusión los
-releva **solo en video**, con detectores recientes y pesos aprendidos de videos
-etiquetados en lugar de umbrales escritos a mano.
+El dictamen de **video** lo da `models/fusion.json`: cuatro detectores y unos pesos
+aprendidos de 400 videos etiquetados (200 auténticos y 200 manipulados, 2026-12-28).
+Las **imágenes** siguen con los modelos y la cascada anteriores.
 
-| Nombre Estándar | Clave API | Modelo | Qué Mira | Licencia |
-|---|---|---|---|---|
-| **Detector De Video Generado** | `video_generated` | [WaveRep](https://github.com/grip-unina/WaveRep-SyntheticVideoDetection) (NeurIPS 2025), DINOv2 ViT-B | Encuadre: 8 recortes de 504 px sin reescalar | GRIP-UNINA: sin ánimo de lucro, citando a los autores |
-| **Detector De Rostro Manipulado** | `face_forgery` | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Rostro alineado, hasta 16 fotogramas | MIT |
-| **Detector De Rostro Sintético** (opcional) | `face_synthesis` | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Los mismos rostros | CC BY-NC 4.0, acceso con cuenta |
-| **Detector Temporal** | `temporal_trace` | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | 8 fotogramas del primer segundo | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
+| Nombre Estándar | Clave API | Modelo | Qué Mira | Licencia | Decisión |
+|---|---|---|---|---|---|
+| **Sonda De Escena Generada** | `scene_generated` | SigLIP2 + DINOv2 | 3 encuadres | MIT | Se queda: es la que más aporta |
+| **Detector Temporal** | `temporal_trace` | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | 8 fotogramas del primer segundo | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | Entra |
+| **Detector De Rostro Sintético** | `face_synthesis` | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Rostro alineado, 12 fotogramas | CC BY-NC 4.0, acceso con cuenta | Entra |
+| **Detector De Rostro Manipulado** | `face_forgery` | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Los mismos rostros | MIT | Entra |
+| **Detector De Video Generado** | `video_generated` | [WaveRep](https://github.com/grip-unina/WaveRep-SyntheticVideoDetection) (NeurIPS 2025) | Encuadre: 8 recortes de 504 px | GRIP-UNINA, sin ánimo de lucro | Fuera: no mejora el conjunto |
+| **Detector De Face Swap** | `faceswap_dfdc` | EfficientNet-B7 (DFDC, 2020) | Rostro | MIT | Fuera de video: rinde como el azar (AUC 0,51) |
 
-La Sonda De Escena Generada y el Detector De Face Swap también compiten en el ajuste.
+Los detectores de síntesis GAN y difusión facial tampoco intervienen en video. Lo que
+queda fuera ni se descarga ni se ejecuta para analizar un video.
 
-**Cuándo se activa.** Mientras no exista `models/fusion.json`, el dictamen de video
-sigue la regla de umbrales de abajo. Al copiarlo aquí, producción pasa a la fusión y
-solo descarga y ejecuta los detectores con peso. Las imágenes no cambian.
+| Sobre los mismos 400 videos | Regla anterior | Fusión |
+|---|---|---|
+| Aciertos cuando se pronuncia | 70,7 % | **89,5 %** (IC 95 %: 84,7–93,5) |
+| Auténticos condenados | 63 de 200 | **12 de 200** |
+| Manipulados certificados como auténticos | 13 de 200 | 10 de 200 |
+| Videos en que se pronuncia | 64,7 % | 52,3 % |
+
+La fusión se abstiene más (**INDICIOS**) porque solo se pronuncia donde alcanza un 90 %
+de precisión. Su AUC es 0,868 (0,827–0,908). La regla anterior se recalculó sin la
+salvaguarda GAN, que no se midió: con ella certificaría como mucho lo mismo.
+
+**Límites conocidos.** Los falsos recientes proceden de cinco generadores y 13 personas.
+Con un generador que no vio al ajustarse rinde de forma desigual: AUC de 0,66 (ditto) a
+0,96 (SoulX FlashHead Lite). Conviene recalibrar cuando haya generadores nuevos.
 
 **Cómo se calibra** (en un equipo con los videos; usa la GPU si hay):
 
@@ -70,16 +83,24 @@ python -m scripts.evaluate_videos --data RUTA    # RUTA contiene Real/ y Fake/
 
 Produce en `resultados_eval/` las lecturas crudas (`senales.jsonl`), las métricas
 (`resumen.json`), el dictamen de cada video (`predicciones.csv`) y el ajuste
-(`fusion.json`). Para probar otra combinación o precisión basta
-`python -m scripts.fit_fusion --senales resultados_eval/senales.jsonl`, sin modelos.
+(`fusion.json`). Para probar otra combinación o precisión basta `scripts.fit_fusion`, sin
+modelos. El ajuste vigente se obtuvo así:
+
+```bash
+python -m scripts.fit_fusion --senales resultados_eval/senales.jsonl --manifiesto manifiesto.csv \
+    --detectores face_forgery,face_synthesis,temporal_trace,scene_generated
+```
+
+El manifiesto (`sha256`, `persona`) impide que una persona esté a la vez en el ajuste y en
+la prueba. Copia el `fusion.json` resultante a `models/`.
 
 **Qué significan las métricas.** Salen de una validación cruzada anidada: a cada video
-lo juzga un ajuste que no lo vio, ni para los pesos ni para los umbrales. Son las que
+lo juzga un ajuste que no lo vio (ni a su protagonista), ni para los pesos ni para los umbrales. Son las que
 deben citarse. Evaluar después `fusion.json` sobre esos mismos videos da cifras
 infladas; para una prueba independiente hacen falta videos nuevos.
 
-**Uso en publicaciones.** WaveRep y DINOv3 obligan a reconocer su uso; WaveRep, TwinD
-y sus derivados no admiten uso comercial.
+**Uso en publicaciones.** DINOv3 obliga a reconocer su uso; TwinD exige citar a sus autores
+y, como sus derivados, no admite uso comercial.
 
 ---
 
@@ -98,7 +119,11 @@ incorporarlo:
 
 ---
 
-## Procedimiento De Determinación En Video
+## Procedimiento De Determinación En Video (Regla Anterior)
+
+> Los pasos 3 a 5 describen la regla que se aplica **solo si falta `models/fusion.json`**. Con
+> la fusión, los sustituye la sección «Fusión Calibrada De Video»: un mapa de calor por
+> fotograma leído (12) y momentos sospechosos según el detector de rostro.
 
 ```mermaid
 flowchart TD

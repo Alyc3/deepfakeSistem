@@ -10,6 +10,8 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
+      secrets:
+        - hf_token
     image: certiface-api
     restart: unless-stopped
     # Mismo .env que en local (no entra en la imagen: ver .dockerignore).
@@ -51,6 +53,11 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data      # certificados: se conservan entre reinicios
       - caddy_config:/config
+
+# Token de Hugging Face para descargar TwinD (scripts/fetch_models.py); solo se usa al construir.
+secrets:
+  hf_token:
+    file: ../../.secrets/hf_token
 
 volumes:
   caddy_data:

@@ -12,8 +12,8 @@ import time
 import cv2
 import numpy as np
 
-from app.fusion import DETECTORS, FACE_DETECTORS, logit, video_signals
-from app.preprocessing import expand_box, largest_face, spread
+from app.fusion import DETECTORS, FACE_DETECTORS, FACE_FRAMES, SCENE_FRAMES, logit, spread, video_signals
+from app.preprocessing import expand_box, largest_face
 
 logger = logging.getLogger("certiface.video")
 
@@ -91,7 +91,7 @@ def measure(frames, clip, detectors, progress_callback=None, scene_callback=None
         from app import face_forgery_model as forgery
 
         aligned = {}
-        for face in (faces[k] for k in spread(len(faces), forgery.FRAMES)):
+        for face in (faces[k] for k in spread(len(faces), FACE_FRAMES)):
             result = forgery.align(frames[face["index"]][0], face["landmarks"])
             if result:
                 aligned[face["index"]] = result
@@ -114,7 +114,6 @@ def measure(frames, clip, detectors, progress_callback=None, scene_callback=None
 
     if "scene_generated" in detectors:
         from app import scene_model
-        from app.video_rule import SCENE_PROBES
 
         dominated = {f["index"] for f in faces if f["fraction"] > CONTEXT_FACE_MAX_FRACTION}
         faced = [f["index"] for f in faces if f["index"] not in dominated]
@@ -125,7 +124,7 @@ def measure(frames, clip, detectors, progress_callback=None, scene_callback=None
             if keep is not None and tokens is not None:
                 keep["scene_generated", i] = tokens.cpu()
             return value
-        record("scene_generated", [(pool[k], frames[pool[k]][0]) for k in spread(len(pool), SCENE_PROBES)], read_scene, on_frame)
+        record("scene_generated", [(pool[k], frames[pool[k]][0]) for k in spread(len(pool), SCENE_FRAMES)], read_scene, on_frame)
 
     if "faceswap_dfdc" in detectors:
         from app import faceswap_model

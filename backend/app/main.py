@@ -43,7 +43,7 @@ _missing_weights = [name for name in _REQUIRED_WEIGHTS if not (BACKEND_DIR / "mo
 if _missing_weights and os.getenv("AUTO_DOWNLOAD_MODELS", "false").lower() == "true":
     subprocess.run([sys.executable, str(BACKEND_DIR / "scripts" / "fetch_models.py")], check=True, cwd=BACKEND_DIR)
 elif _missing_weights:
-    raise RuntimeError("Faltan pesos de inferencia. Ejecuta: python scripts/fetch_models.py")
+    raise RuntimeError(f"Faltan pesos de inferencia ({', '.join(_missing_weights)}). Ejecuta: python scripts/fetch_models.py")
 
 from app.api_docs import API_DESCRIPTION, AUTH_ERRORS, TAGS, errors
 from app.auth_service import get_current_perito
@@ -53,11 +53,13 @@ from app.forensic_routes import router as forensic_router
 from app.forensic_storage import get_storage
 from app.storage.ports import StorageError, IntegrityError, WriteConflict
 from app import model as _inference_models  # noqa: F401 — precarga los modelos antes de aceptar solicitudes
+from app.detector_runtime import release_memory
 from app.models_db import Perito
 from app.schemas import LiveStatus, PeritoProfile, ReadyStatus
 from app.validators import install_validation_handler
 
 logger = logging.getLogger("certiface.api")
+release_memory()
 API_VERSION = "2.0.0"
 
 app = FastAPI(
