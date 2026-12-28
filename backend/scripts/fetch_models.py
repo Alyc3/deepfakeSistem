@@ -194,7 +194,7 @@ def merge_semantic(base: dict, adapter: dict) -> dict:
 
 
 def fetch_temporal():
-    """Detector Temporal: DINOv3 + adaptadores de CaDet → dos ViT corrientes en fp16."""
+    """Detector Temporal: DINOv3 + adaptadores de CaDet → dos ViT corrientes."""
     folder = MODELS / "Detector_Temporal"
     if (folder / "calibration.json").exists():
         print(f"✓ {folder.name} ya existe")
@@ -210,7 +210,10 @@ def fetch_temporal():
     print("Fusionando adaptadores (varios minutos en CPU)…")
     for name, merge in (("artifact", merge_artifact), ("semantic", merge_semantic)):
         state = merge(base, load_file(source[f"{name}_path.safetensors"]))
-        save_file({k: v.half().contiguous().clone() for k, v in state.items()}, folder / f"{name}.safetensors")
+        # Valores redondeados a fp16, como en la calibración, pero guardados en fp32: así se
+        # usan mapeados desde el disco, sin ocupar 2,4 GB de memoria (temporal_trace_model).
+        save_file({k: v.half().float().contiguous().clone() for k, v in state.items()}, folder / f"{name}.safetensors")
+        del state
     # Se escribe al final: su presencia indica que la conversión se completó.
     shutil.copyfile(source["calibration.json"], folder / "calibration.json")
     print(f"✓ {folder.name} listo")
@@ -252,6 +255,9 @@ if __name__ == "__main__":
         except Exception as error:
             # Solo el de acceso con cuenta puede faltar, y solo mientras el ajuste no lo use.
             if key != "face_synthesis" or key in required:
+                if key == "face_synthesis":
+                    print("✗ models/fusion.json usa el Detector De Rostro Sintético (TwinD), que pide cuenta: acepta sus condiciones en\n"
+                          "  https://huggingface.co/yermandy/TwinD y define HF_TOKEN (en la VM, el archivo .secrets/hf_token).")
                 raise
             print(f"⚠ Detector De Rostro Sintético omitido (es opcional): {type(error).__name__}: {str(error)[:300]}\n"
                   "  Para incluirlo, acepta las condiciones de TwinD y ejecuta `hf auth login` (ver la cabecera de este script).")

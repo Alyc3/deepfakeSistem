@@ -134,9 +134,9 @@ class PredictTests(unittest.TestCase):
     def test_manipulated_face_is_convicted_and_illustrated(self):
         result, seen = self.run_predict(face=3.0, generated=0.0)
         self.assertEqual((result["prediction"], result["frame_detector"]), ("Fake", "face_forgery"))
-        self.assertEqual((result["frames_analyzed"], result["faces_detected"], len(seen)), (24, 24, 16))
-        self.assertEqual(len(result["suspicious_seconds"]), 16)
-        self.assertEqual(len(result["explanation"]["frames"]), 16)
+        self.assertEqual((result["frames_analyzed"], result["faces_detected"], len(seen)), (24, 24, 12))
+        self.assertEqual(len(result["suspicious_seconds"]), 12)
+        self.assertEqual(len(result["explanation"]["frames"]), 12)
         self.assertIn(result["explanation"]["featured_index"], [f["index"] for f in result["explanation"]["frames"]])
         self.assertGreater(result["models"]["face_forgery"], 0.9)
 

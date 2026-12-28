@@ -8,6 +8,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from app.fusion import spread
+
 logger = logging.getLogger("certiface.preprocessing")
 
 # Detector de rostros YuNet (DNN). OpenCV 5 eliminó el clásico
@@ -18,17 +20,6 @@ _YUNET_PATH = Path(__file__).resolve().parent.parent / "models" / "Detector_Faci
 _detector = cv2.FaceDetectorYN.create(
     str(_YUNET_PATH), "", (320, 320), score_threshold=0.6
 )
-
-
-def spread(count: int, wanted: int) -> list[int]:
-    """Hasta `wanted` posiciones distintas repartidas por todo `range(count)`, extremos incluidos."""
-    if count <= 0 or wanted <= 0:
-        return []
-    if count <= wanted:
-        return list(range(count))
-    if wanted == 1:
-        return [count // 2]
-    return [round(i * (count - 1) / (wanted - 1)) for i in range(wanted)]
 
 
 def largest_face(pil_image: Image.Image):

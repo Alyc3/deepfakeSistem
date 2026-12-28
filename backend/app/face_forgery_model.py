@@ -26,14 +26,13 @@ from PIL import Image
 from torch import nn
 from torchvision import transforms
 
-from app.detector_runtime import MODELS, logger, pick_device, square_grid
+from app.detector_runtime import MODELS, logger, pick_device, release_memory, square_grid
 
 WEIGHTS = {
     "face_forgery": MODELS / "Detector_De_Rostro_Manipulado.safetensors",
     "face_synthesis": MODELS / "Detector_De_Rostro_Sintetico.safetensors",
 }
 INPUT = 224
-FRAMES = 16
 SCALE = 1.3
 # Posición de los 5 puntos en el rostro alineado (fracción del lado).
 _TEMPLATE = np.array([[0.34, 0.46], [0.66, 0.46], [0.5, 0.64], [0.37, 0.82], [0.63, 0.82]], dtype=np.float32)
@@ -69,10 +68,13 @@ def _load(key: str):
     state = {name.replace("feature_extractor.backbone.", "backbone.").replace("model.linear.", "head."): tensor
              for name, tensor in load_file(WEIGHTS[key]).items()}
     model = FaceDetector(normalize=key == "face_forgery")
-    model.load_state_dict(state)
+    # assign: en CPU los pesos son el propio archivo mapeado, no otra copia en memoria (1,3 GB).
+    model.load_state_dict(state, assign=True)
     device = pick_device(2.5)
+    model.to(device).eval()
+    release_memory()
     logger.info("Detector facial %s cargado en %s", key, device)
-    return model.to(device).eval(), device
+    return model, device
 
 
 def available(key: str) -> bool:

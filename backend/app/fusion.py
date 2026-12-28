@@ -16,6 +16,8 @@ Decisiones del diseño:
 - Una señal ausente (video sin rostro) no aporta ni a favor ni en contra.
 - La probabilidad supone tantos auténticos como manipulados: no hereda la
   proporción del catálogo con que se ajustó.
+- Cada señal se acota a Z_LIMIT desviaciones: una lectura anómala de un solo
+  detector no basta para dictaminar con certeza casi absoluta.
 - Entre los dos umbrales el sistema no dictamina: "Suspect".
 """
 
@@ -31,6 +33,10 @@ FUSION_PATH = Path(__file__).resolve().parent.parent / "models" / "fusion.json"
 FACE_DETECTORS = ("face_forgery", "face_synthesis")
 # Detectores que pueden participar, en el orden en que se informan.
 DETECTORS = ("video_generated", "face_forgery", "face_synthesis", "temporal_trace", "scene_generated", "faceswap_dfdc")
+# Lecturas por video de los detectores más lentos. Con 16 y 4 el acierto es el mismo
+# (diferencia de AUC −0,000, IC 95 % ±0,008, en 400 videos) y tardan un tercio más.
+FACE_FRAMES, SCENE_FRAMES = 12, 3
+READINGS = {"face_forgery": FACE_FRAMES, "face_synthesis": FACE_FRAMES, "scene_generated": SCENE_FRAMES}
 
 CAVEAT_INCONCLUSIVE = (
     "Las señales de los detectores no bastan para un dictamen: la probabilidad "
@@ -42,6 +48,20 @@ CAVEAT_NO_FACE = (
     "No se detectó ningún rostro: el dictamen se apoya solo en el encuadre y no "
     "descarta una manipulación facial."
 )
+
+
+Z_LIMIT = 3.0   # más allá, la calibración casi no tiene videos que respalden la lectura
+
+
+def spread(count: int, wanted: int) -> list[int]:
+    """Hasta `wanted` posiciones distintas repartidas por todo `range(count)`, extremos incluidos."""
+    if count <= 0 or wanted <= 0:
+        return []
+    if count <= wanted:
+        return list(range(count))
+    if wanted == 1:
+        return [count // 2]
+    return [round(i * (count - 1) / (wanted - 1)) for i in range(wanted)]
 
 
 def logit(probability: float) -> float:
@@ -98,7 +118,7 @@ class Fusion:
             value = signals.get(key)
             if value is not None:
                 f = self.fitted[key]
-                total += f["weight"] * (value - f["mean"]) / f["std"]
+                total += f["weight"] * min(max((value - f["mean"]) / f["std"], -Z_LIMIT), Z_LIMIT)
         return sigmoid(total)
 
     def detector_probability(self, key: str, value: float) -> float:

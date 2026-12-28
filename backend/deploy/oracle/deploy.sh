@@ -5,7 +5,7 @@
 # y también setup.sh al final de la preparación inicial. A mano, desde backend/:
 #   bash deploy/oracle/deploy.sh
 #
-# Solo se reconstruyen las capas que cambiaron: los modelos (~2.6 GB) quedan en
+# Solo se reconstruyen las capas que cambiaron: los modelos (~7.5 GB) quedan en
 # caché mientras no cambien requirements.txt, models/ ni scripts/fetch_models.py.
 set -euo pipefail
 cd "$(dirname "$0")/../.."          # → backend/
@@ -18,6 +18,9 @@ fail() { printf '\n\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 # .secrets pertenece al UID 1000 del contenedor (modo 700): solo root puede verlo.
 sudo test -f .secrets/manifest-signing.pem || fail "Falta backend/.secrets/manifest-signing.pem en la VM."
 [[ -f deploy/oracle/.env ]] || fail "Falta deploy/oracle/.env: ejecuta primero deploy/oracle/setup.sh."
+
+# Compose exige que el archivo exista; vacío equivale a no tener token.
+sudo test -f .secrets/hf_token || sudo install -m 600 -o 1000 -g 1000 /dev/null .secrets/hf_token
 
 say "Construyendo la imagen"
 "${compose[@]}" build api
