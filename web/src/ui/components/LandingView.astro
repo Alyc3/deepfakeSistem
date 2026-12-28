@@ -21,8 +21,8 @@ import ThemeToggle from "./ThemeToggle.astro";
         <span class="hero-title-accent">El video, a veces, sí.</span>
       </h1>
       <p class="hero-sub">
-        CertiFace examina imágenes y videos de rostros en busca de manipulación
-        por face swap y síntesis generativa, y emite un dictamen preliminar
+        CertiFace examina videos de rostros en busca de manipulación por face
+        swap y síntesis generativa, y emite un dictamen preliminar
         con confianza cuantificada. Todo el análisis queda registrado en el
         equipo del perito.
       </p>
@@ -45,17 +45,17 @@ import ThemeToggle from "./ThemeToggle.astro";
       <img src="/assets/art/reticle.svg" alt="" class="reticle" />
       <div class="specimen-caption">
         <span class="mono-label">ESPÉCIMEN 06</span>
-        <span class="verdict-chip verdict-chip--fake">SINTÉTICO · GAN</span>
+        <span class="verdict-chip verdict-chip--fake">SINTÉTICO</span>
       </div>
     </div>
   </div>
 
   <div class="datastrip" aria-label="Especificaciones del sistema">
-    <span>EfficientNet-B0</span>
-    <span>4,05 M parámetros</span>
-    <span>140 k rostros de entrenamiento</span>
-    <span>entrada 224×224 px</span>
-    <span>inferencia local o remota</span>
+    <span>4 detectores de visión</span>
+    <span>hasta 24 fotogramas por video</span>
+    <span>calibrado con 400 videos</span>
+    <span>mapa de calor por fotograma</span>
+    <span>informe PDF sellado</span>
   </div>
 
   <div id="protocol" class="ledger">
@@ -72,7 +72,7 @@ import ThemeToggle from "./ThemeToggle.astro";
           que lo que se analiza es exactamente lo que se recibió.
         </p>
       </div>
-      <span class="ledger-note mono-label">IMG · VIDEO ≤ 10 MB · SHA-256</span>
+      <span class="ledger-note mono-label">VIDEO ≤ 10 MB · SHA-256</span>
     </div>
 
     <div class="ledger-row">
@@ -80,10 +80,10 @@ import ThemeToggle from "./ThemeToggle.astro";
       <div class="ledger-body">
         <h3>Análisis mediante Inteligencia Artificial</h3>
         <p>
-          En los videos, se extraen imágenes cada cierto tiempo para analizarlas una por una, buscando pequeñas fallas o rastros que deja la inteligencia artificial en la textura del rostro.
+          Cuatro detectores examinan el video: dos buscan en el rostro huellas de intercambio o de síntesis, otro la cadencia que dejan los generadores entre fotogramas y el último rastros de generación en el encuadre completo.
         </p>
       </div>
-      <span class="ledger-note mono-label">CNN · SOFTMAX</span>
+      <span class="ledger-note mono-label">4 DETECTORES · FUSIÓN CALIBRADA</span>
     </div>
 
     <div class="ledger-row">
@@ -91,7 +91,7 @@ import ThemeToggle from "./ThemeToggle.astro";
       <div class="ledger-body">
         <h3>Dictamen preliminar</h3>
         <p>
-          El sistema emite un veredicto auténtico o manipulado calculando su nivel de confianza(%),
+          El sistema emite un veredicto (auténtico, manipulado o indicios) con su nivel de confianza
           y lo asienta en el registro de casos del
           equipo. El dictamen es una opinión técnica, no una prueba absoluta.
         </p>

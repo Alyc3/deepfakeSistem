@@ -5,13 +5,11 @@
  * resultado, nunca el material: la evidencia no sale de donde está.
  */
 import type { Prediction } from "./verdict";
-import type { EvidenceKind } from "./evidence";
 
 export interface CaseRecord {
   name: string;
   prediction: Prediction;
   confidence: number;
-  kind: EvidenceKind;
 }
 
 export const MAX_HISTORY = 5;

@@ -2,13 +2,15 @@ fastapi[standard]
 uvicorn[standard]
 torch
 torchvision
-efficientnet-pytorch
 pillow
-opencv-python-headless
 python-multipart
-timm
-transformers
-peft
+
+# Fijadas: otra versión podría cambiar las lecturas de los detectores respecto a la calibración.
+opencv-python-headless==5.1.0.95
+timm==1.0.32
+transformers==5.27.1
+safetensors==0.8.0
+
 httpx
 sqlalchemy
 asyncpg

@@ -560,8 +560,6 @@ button:focus-visible, input:focus-visible {
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
-.samples { display: flex; align-items: baseline; gap: 8px; }
-.sep { color: var(--eerie-light); }
 
 .corner {
   position: absolute;

@@ -1,4 +1,5 @@
 import { CASE_SCHEMA, RULES, checkValue } from "@domain/validation";
+import { lab } from "../lab";
 import { liveValidation, restrictField, restrictForm } from "../validation";
 import { busy, loaded, refreshOnReturn, setBusy, skeleton } from "../loading";
 import { showAlert, confirmAlert } from "../toast";
@@ -36,7 +37,6 @@ export function wireCases() {
   const fileInput = document.getElementById("case-evidence-file") as HTMLInputElement;
   const evidencePreview = document.getElementById("evidence-preview")!;
   const videoPreview = document.getElementById("evidence-video-preview") as HTMLVideoElement;
-  const imagePreview = document.getElementById("evidence-image-preview") as HTMLImageElement;
   const previewCaption = document.getElementById("evidence-preview-caption")!;
   const hashState = document.getElementById("evidence-hash-state")!;
   const referenceHash = document.getElementById("reference-hash") as HTMLInputElement;
@@ -62,7 +62,7 @@ export function wireCases() {
   const progressCaption = document.getElementById("analysis-progress-caption")!;
   const progressEvents = new Set<string>();
   const currentRole = (JSON.parse(document.getElementById("view-app")!.getAttribute("data-user") ?? "{}")?.role?.name ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
-  let selected: CaseRow | null = null; let file: File | null = null; let hash = ""; let archive: Archive | null = null; let reportId = "";
+  let selected: CaseRow | null = null; let file: File | null = null; let mime = ""; let hash = ""; let archive: Archive | null = null; let reportId = "";
   let previewUrl: string | null = null;
   let analysisInFlight = false;
 
@@ -88,7 +88,7 @@ export function wireCases() {
     if (progress?.current != null && progress.total != null && progress.total > 0) {
       const percent = Math.max(0, Math.min(100, Math.round(progress.current / progress.total * 100)));
       analysisProgress.classList.remove("is-indeterminate"); analysisProgress.setAttribute("aria-valuenow", String(percent)); progressFill.style.width = `${percent}%`;
-      progressCaption.textContent = `${progress.stage === "scene" ? "Sonda" : "Fotograma"} ${progress.current} de ${progress.total} · ${percent}%`;
+      progressCaption.textContent = `${progress.stage === "scene" ? "Encuadre" : "Lectura"} ${progress.current} de ${progress.total} · ${percent}%`;
     } else if (progress?.stage === "completed" || status === "completed") {
       analysisProgress.classList.remove("is-indeterminate"); analysisProgress.setAttribute("aria-valuenow", "100"); progressFill.style.width = "100%"; progressCaption.textContent = "Proceso completado";
     } else {
@@ -269,11 +269,14 @@ export function wireCases() {
   fileInput.addEventListener("change", async () => {
     file = fileInput.files?.[0] ?? null; hash = ""; archive = null; analyzeButton.disabled = true; preserveButton.disabled = true;
     if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = null;
-    if (!file) { hashState.textContent = "Selecciona una evidencia para calcular SHA-256."; return; }
+    evidencePreview.hidden = true;
+    if (!file) { hashState.textContent = "Selecciona un video para calcular su huella SHA-256."; return; }
+    // El selector filtra por extensión, pero el navegador deja elegir «todos los archivos».
+    const inspection = lab().selectEvidence(file);
+    if (!inspection.ok) { file = null; fileInput.value = ""; hashState.textContent = inspection.error; return; }
+    mime = inspection.file.mime;
     previewUrl = URL.createObjectURL(file); evidencePreview.hidden = false;
-    videoPreview.hidden = !file.type.startsWith("video/"); imagePreview.hidden = !file.type.startsWith("image/");
-    if (videoPreview.hidden) videoPreview.removeAttribute("src"); else { videoPreview.src = previewUrl; videoPreview.load(); }
-    if (imagePreview.hidden) imagePreview.removeAttribute("src"); else imagePreview.src = previewUrl;
+    videoPreview.src = previewUrl; videoPreview.load();
     previewCaption.textContent = `${file.name} · ${(file.size / (1024 * 1024)).toFixed(2)} MB`;
     hashState.textContent = "Calculando huella SHA-256…"; setBusy(hashState, true);
     try { const bytes = await crypto.subtle.digest("SHA-256", await file.arrayBuffer()); hash = [...new Uint8Array(bytes)].map(v => v.toString(16).padStart(2, "0")).join(""); hashState.textContent = `SHA-256 calculado: ${hash}. Ingresa el hash de referencia para habilitar la preservación.`; updatePreserve(); }
@@ -285,7 +288,7 @@ export function wireCases() {
   referenceHash.addEventListener("input", updatePreserve);
   preserveButton.addEventListener("click", async () => {
     if (!selected || !file || !hash) return; preserveButton.disabled = true; preserveButton.textContent = "Preservando…"; setBusy(preserveButton, true);
-    const body = new FormData(); body.append("file", file); body.append("expected_sha256", hash);
+    const body = new FormData(); body.append("file", new Blob([file], { type: mime }), file.name); body.append("expected_sha256", hash);
     try { archive = await request(`${base}/${id(selected.id)}/ingest`, { method: "POST", body }) as Archive; hashState.textContent = `Hash verificado por el servidor. Original y copia de trabajo preservados. SHA-256 ${hash}`; analyzeButton.disabled = false;
       const original = archive.objects.find(row => row.kind === "original"); const originalArea = document.getElementById("case-original-download")!;
       if (original && ["ADMIN", "ADMINISTRADOR", "GERENTE_GENERAL"].includes(currentRole)) { const link = document.createElement("a"); link.className = "ghost-button"; link.href = `${base}/${id(archive.case_id)}/artifacts/${id(original.id)}/download`; link.textContent = "Descargar original (administración)"; link.setAttribute("download", ""); originalArea.replaceChildren(link); }

@@ -5,8 +5,8 @@
 # y también setup.sh al final de la preparación inicial. A mano, desde backend/:
 #   bash deploy/oracle/deploy.sh
 #
-# Solo se reconstruyen las capas que cambiaron: los modelos (~7.5 GB) quedan en
-# caché mientras no cambien requirements.txt, models/ ni scripts/fetch_models.py.
+# Solo se reconstruyen las capas que cambiaron: los modelos (~8 GB) quedan en caché
+# mientras no cambien requirements.txt ni scripts/fetch_models.py.
 set -euo pipefail
 cd "$(dirname "$0")/../.."          # → backend/
 
@@ -32,8 +32,9 @@ say "Esperando a que la API cargue los modelos (1-3 min)"
 for _ in $(seq 1 60); do
   if "${compose[@]}" exec -T api python -c \
        "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=5)" >/dev/null 2>&1; then
-    # Imágenes anteriores sin etiqueta: liberan el disco de la VM.
+    # Imágenes anteriores sin etiqueta y capas que esta construcción ya no usa: liberan el disco.
     sudo docker image prune -f >/dev/null
+    sudo docker builder prune -f --filter until=24h >/dev/null
     say "Despliegue completado: la API responde."
     exit 0
   fi

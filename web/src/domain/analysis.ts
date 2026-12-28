@@ -8,18 +8,12 @@
  */
 import type { Prediction } from "./verdict";
 
-/** Señal (0–1) de cada detector del ensamble. */
+/** Señal (0–1) de cada detector; falta la del que no tuvo qué leer (backend/app/fusion.py). */
 export interface ModelSignals {
-  synthesis_gan?: number;
-  faceswap_dfdc?: number;
-  diffusion_modern?: number;
-  /** Solo presente si la Sonda De Escena llegó a ejecutarse. */
-  scene_generated?: number;
-  /** Detectores de la fusión calibrada de video (backend/app/fusion.py). */
-  video_generated?: number;
   face_forgery?: number;
   face_synthesis?: number;
   temporal_trace?: number;
+  scene_generated?: number;
   [key: string]: number | undefined;
 }
 
@@ -33,7 +27,7 @@ export interface SuspiciousSecond {
 export interface ExplanationFrame {
   /** Data URI JPEG del fotograma con la superposición de riesgo. */
   image: string;
-  /** Segundo del fotograma; `null` cuando se analizó una imagen. */
+  /** Segundo del fotograma; `null` si el video no declara sus fotogramas por segundo. */
   second: number | null;
   /** Ponderación de cada detector en la fusión de ESE fotograma. */
   weights: Record<string, number>;
@@ -49,15 +43,15 @@ export interface ExplanationFrame {
 export interface Explanation {
   /** Data URI JPEG del fotograma destacado (el de mayor señal). */
   image: string;
-  /** Segundo del fotograma destacado; `null` cuando se analizó una imagen. */
+  /** Segundo del fotograma destacado; `null` si el video no declara sus fotogramas por segundo. */
   second: number | null;
   /** Ponderación de cada detector en la fusión. */
   weights: Record<string, number>;
   width: number;
   height: number;
-  /** Índice del fotograma destacado dentro de la secuencia (solo video). */
+  /** Índice del fotograma destacado dentro de la secuencia. */
   featured_index?: number;
-  /** Un mapa por cada fotograma analizado (solo video). */
+  /** Un mapa por cada fotograma que leyó el detector guía. */
   frames?: ExplanationFrame[];
 }
 
@@ -69,24 +63,12 @@ export interface AnalysisResult {
   models?: ModelSignals;
   caveat?: string;
   explanation?: Explanation;
-  /** Solo en video. */
   frames_analyzed?: number;
   frame_scores?: number[];
-  /** Detector del que salen `frame_scores`; ausente con la regla anterior (face swap). */
+  /** Detector del que salen `frame_scores`. */
   frame_detector?: string | null;
   suspicious_seconds?: SuspiciousSecond[];
-  /**
-   * Solo en video: detectores que deciden el dictamen. El resto de `models`
-   * es orientativo (se informa, pero no dictamina).
-   */
-  decisive_models?: string[];
-  /** Solo en video: lectura de la sonda de escena en cada encuadre sondeado. */
-  scene_probes?: { index: number; second: number | null; score: number }[];
 }
-
-/** ¿Decide este detector el dictamen? Sin lista (imágenes), deciden todos. */
-export const isDecisive = (result: AnalysisResult, key: string): boolean =>
-  !result.decisive_models || result.decisive_models.includes(key);
 
 export interface ArchiveReceipt {
   case_id: string;
@@ -100,19 +82,15 @@ export interface ArchiveReceipt {
 export const lacksFace = (result: AnalysisResult): boolean =>
   result.faces_detected === 0;
 
-/** Recorrido de detectores en el orden en que actúan en la cascada. */
+/** Los detectores, en el orden en que se ejecutan. */
 export const MODEL_SEQUENCE: ReadonlyArray<keyof ModelSignals & string> = [
-  "synthesis_gan",
-  "faceswap_dfdc",
-  "diffusion_modern",
-  "scene_generated",
-  "video_generated",
   "face_forgery",
   "face_synthesis",
   "temporal_trace",
+  "scene_generated",
 ];
 
-/** Rango de la señal por fotograma; `null` si el análisis no fue de video. */
+/** Rango de la señal por fotograma; `null` si ningún detector leyó fotogramas sueltos. */
 export function frameSignalRange(
   result: AnalysisResult,
 ): { min: number; max: number } | null {

@@ -150,7 +150,7 @@ class AnalysisResult(BaseModel):
     faces_detected: Optional[int] = None
     processing_time_seconds: Optional[float] = None
     models: Optional[dict[str, Any]] = Field(None, description="Señal de cada detector que participó, de 0 a 1.")
-    decisive_models: Optional[list[str]] = Field(None, description="Detectores que deciden el veredicto en video; el resto es orientativo.")
+    decisive_models: Optional[list[str]] = Field(None, description="Detectores que intervienen en el veredicto.")
     suspicious_seconds: Optional[list[dict[str, Any]]] = Field(None, description="Segundos del video con señal de manipulación (`second`, `score`).")
     explanation: Optional[dict[str, Any]] = Field(None, description="Mapas de calor (referencias a láminas selladas).")
     archive: Optional[ArchiveReceipt] = None
@@ -158,7 +158,7 @@ class AnalysisResult(BaseModel):
 
 class JobProgress(BaseModel):
     stage: str = Field(description="`queued`, `verification`, `extracting`, `inference`, `scene`, `heatmaps`, `archive` o `completed`.")
-    message: str = Field(examples=["Fotograma 12/48 · 3.5 s · rostro detectado · face swap 4.1%"])
+    message: str = Field(examples=["Rostro 7/12 · 3.5 s"])
     current: Optional[int] = None
     total: Optional[int] = None
     events: Optional[list[dict[str, Any]]] = Field(None, description="Últimos eventos del trabajo (`id`, `message`, `timestamp`).")
@@ -203,7 +203,7 @@ class ArtifactItem(BaseModel):
 
 class Heatmap(BaseModel):
     image: str = Field(description="Imagen JPEG en `data:` URI.")
-    second: Optional[float] = Field(None, description="Segundo del video (solo en videos).")
+    second: Optional[float] = Field(None, description="Segundo del video.")
     signal: Optional[float] = Field(None, description="Intensidad de la señal de manipulación en ese fotograma.")
 
 

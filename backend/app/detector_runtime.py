@@ -1,12 +1,12 @@
-"""Utilidades comunes de los detectores que se cargan bajo demanda."""
+"""Utilidades comunes de los detectores."""
 
-import ctypes
 import logging
 import math
-import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import torch
+from torch import nn
 
 logger = logging.getLogger("certiface.detectors")
 
@@ -20,17 +20,33 @@ def pick_device(needed_gib: float) -> torch.device:
     return torch.device("cpu")
 
 
-def release_memory() -> None:
-    """Devuelve al sistema la memoria que glibc retiene tras cargar un modelo.
+@contextmanager
+def _weightless():
+    """Los parámetros que se crean aquí dentro no ocupan memoria ni se inicializan."""
+    register = nn.Module.register_parameter
 
-    Al convertir y copiar pesos quedan libres miles de bloques que el proceso no suelta
-    por sí solo; en la VM de 12 GB esa diferencia decide si caben todos los detectores.
+    def register_on_meta(self, name, parameter):
+        register(self, name, None if parameter is None else nn.Parameter(parameter.to("meta"), requires_grad=False))
+
+    nn.Module.register_parameter = register_on_meta
+    try:
+        yield
+    finally:
+        nn.Module.register_parameter = register
+
+
+def load_mapped(build, state: dict, device: torch.device) -> nn.Module:
+    """Construye el modelo y le asigna sus pesos sin copiarlos.
+
+    `state` viene de safetensors: en CPU los pesos son el propio archivo mapeado desde el
+    disco. El sistema puede soltar esa memoria y volver a leerla, así que los cuatro
+    detectores (unos 8 GB) conviven en la VM de 12 GB. Crear antes el modelo con pesos al
+    azar ocuparía otro tanto, y el gestor de memoria de PyTorch en ARM no lo devuelve.
     """
-    if sys.platform == "linux":
-        try:
-            ctypes.CDLL(None).malloc_trim(0)
-        except (AttributeError, OSError):   # otra libc: no hay nada que liberar así
-            pass
+    with _weightless():
+        model = build()
+    model.load_state_dict(state, strict=True, assign=True)
+    return model.to(device).eval()
 
 
 def square_grid(tokens: torch.Tensor) -> torch.Tensor:

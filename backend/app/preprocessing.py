@@ -48,25 +48,6 @@ def expand_box(box, size, margin: float = 0.35):
     return None if x1 <= x0 or y1 <= y0 else (x0, y0, x1, y1)
 
 
-def crop_largest_face(pil_image: Image.Image, margin: float = 0.35):
-    """Recorta el rostro más grande de la imagen, con margen alrededor.
-
-    El modelo fue entrenado con rostros alineados que ocupan todo el encuadre;
-    pasarle un fotograma completo (rostro pequeño + fondo) rompe esa
-    distribución y sesga el veredicto. Devuelve
-    (imagen, rostro_encontrado, bbox) con bbox = (x0, y0, x1, y1) en píxeles
-    del encuadre original — la caja permite reubicar los mapas de calor
-    explicativos sobre el fotograma completo. Si no se detecta ningún rostro
-    se devuelve la imagen completa como último recurso, con la bbox del
-    encuadre entero.
-    """
-    face = largest_face(pil_image)
-    bbox = expand_box(face[0], pil_image.size, margin) if face else None
-    if bbox is None:
-        return pil_image, False, (0, 0, *pil_image.size)
-    return pil_image.crop(bbox), True, bbox
-
-
 @contextmanager
 def _opened_video(video_bytes: bytes):
     """VideoCapture sobre un temporal con nombre único, que se elimina siempre."""

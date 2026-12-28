@@ -6,7 +6,22 @@ const moduleUrl = (source) => `data:text/javascript;base64,${Buffer.from(ts.tran
 const source = readFileSync(new URL('../src/infrastructure/http/http-forensics-api.ts', import.meta.url), 'utf8');
 const { createHttpForensicsApi } = await import(moduleUrl(source));
 globalThis.window = new EventTarget();
-const file = { name: 'fixture.jpg', mime: 'image/jpeg', kind: 'image', size: 4, blob: new File(['test'], 'fixture.jpg', { type: 'image/jpeg' }) };
+const file = { name: 'fixture.mp4', mime: 'video/mp4', size: 4, blob: new File(['test'], 'fixture.mp4', { type: 'video/mp4' }) };
+
+const { inspectFile, ACCEPT_ATTRIBUTE } = await import(moduleUrl(readFileSync(new URL('../src/domain/evidence.ts', import.meta.url), 'utf8')));
+
+test('only videos are admitted, whatever type the browser declares', () => {
+  for (const name of ['a.jpg', 'a.PNG', 'a.gif', 'a.webp', 'a.pdf', 'a']) {
+    const inspection = inspectFile(new File(['x'], name, { type: name === 'a' ? 'image/jpeg' : '' }));
+    assert.equal(inspection.ok, false, name);
+    assert.match(inspection.error, /Solo se analizan videos/);
+  }
+  assert.doesNotMatch(ACCEPT_ATTRIBUTE, /jpg|png|gif/);
+  // Los navegadores dejan vacío el tipo de .mkv y .avi: se deduce de la extensión.
+  assert.equal(inspectFile(new File(['x'], 'clip.MKV')).file.mime, 'video/x-matroska');
+  assert.equal(inspectFile(new File(['x'], 'sin-extension', { type: 'video/mp4' })).file.mime, 'video/mp4');
+  assert.equal(inspectFile(new File([], 'vacio.mp4')).ok, false);
+});
 
 test('declared reception hash reaches the server instead of being silently replaced', async () => {
   const expected = 'a'.repeat(64);

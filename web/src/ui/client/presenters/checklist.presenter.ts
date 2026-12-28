@@ -106,7 +106,6 @@ export async function emitFinalVerdict(): Promise<void> {
     name: `${state.file?.name ?? "material"} · peritaje`,
     prediction: final,
     confidence: result.confidence,
-    kind: state.file?.kind ?? "image",
   });
   renderHistory();
 }

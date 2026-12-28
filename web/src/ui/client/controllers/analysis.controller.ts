@@ -7,7 +7,6 @@
 import {
   MODEL_SEQUENCE,
   frameSignalRange,
-  isDecisive,
   type AnalysisResult,
 } from "@domain/analysis";
 import { MODEL_NAMES, pctOf, verdictOf } from "@domain/verdict";
@@ -31,11 +30,7 @@ export function setLoading(loading: boolean): void {
   state.loading = loading;
   el.scanOverlay.hidden = !loading || !state.file;
   el.analyze.disabled = loading || !state.file;
-  el.analyze.textContent = loading
-    ? "Analizando…"
-    : state.file?.kind === "video"
-      ? "Ejecutar análisis de video"
-      : "Ejecutar análisis";
+  el.analyze.textContent = loading ? "Analizando…" : "Ejecutar análisis";
 }
 
 async function analyze(): Promise<void> {
@@ -47,7 +42,7 @@ async function analyze(): Promise<void> {
   clearLog(null);
 
   const kb = (file.size / 1024).toFixed(0);
-  addLog(`Material validado: ${file.name} (${file.kind}, ${kb} KB)`);
+  addLog(`Video validado: ${file.name} (${kb} KB)`);
 
   // Cadena de custodia: la huella se recalcula sobre el archivo que se va a
   // enviar y se contrasta con la de la recepción. Una discrepancia bloquea el análisis.
@@ -63,11 +58,7 @@ async function analyze(): Promise<void> {
   }
 
   addLog("Enviado al motor forense");
-  startPending(
-    file.kind === "video"
-      ? "Análisis en curso: extracción, rostros y peritos por fotograma"
-      : "Análisis en curso",
-  );
+  startPending("Análisis en curso: extracción, rostros, primer segundo y encuadre");
 
   const sessionToken = lab().identity.current()?.id;
   const started = performance.now();
@@ -97,7 +88,6 @@ async function analyze(): Promise<void> {
     name: file.name,
     prediction: outcome.result.prediction,
     confidence: outcome.result.confidence,
-    kind: file.kind,
   });
   renderHistory();
 }
@@ -105,30 +95,20 @@ async function analyze(): Promise<void> {
 /* Despliega en el log, con los datos reales de la respuesta, cada etapa del
    procedimiento pericial. */
 async function renderAnalysisSteps(result: AnalysisResult): Promise<void> {
-  if (result.frames_analyzed) {
-    addLog(
-      `Fotogramas extraídos: ${result.frames_analyzed}, repartidos por toda la línea de tiempo`,
-    );
-    await wait(STEP_MS);
+  addLog(
+    `Fotogramas extraídos: ${result.frames_analyzed}, repartidos por toda la línea de tiempo`,
+  );
+  await wait(STEP_MS);
 
-    addLog(
-      `Detección facial (YuNet): rostro en ${result.faces_detected} de ${result.frames_analyzed} fotogramas`,
-      result.faces_detected === 0 ? "warn" : "done",
-    );
-    await wait(STEP_MS);
+  addLog(
+    `Detección facial (YuNet): rostro en ${result.faces_detected} de ${result.frames_analyzed} fotogramas`,
+    result.faces_detected === 0 ? "warn" : "done",
+  );
+  await wait(STEP_MS);
 
-    const range = frameSignalRange(result);
-    if (range) {
-      addLog(`${MODEL_NAMES[result.frame_detector ?? ""] ?? (result.decisive_models ? "Face swap" : "Señal")} por fotograma: mín ${pctOf(range.min)} · máx ${pctOf(range.max)}`);
-      await wait(STEP_MS);
-    }
-  } else {
-    addLog(
-      `Detección facial (YuNet): ${
-        result.faces_detected ? "rostro localizado y recortado" : "sin rostro detectable"
-      }`,
-      result.faces_detected ? "done" : "warn",
-    );
+  const range = frameSignalRange(result);
+  if (range) {
+    addLog(`${MODEL_NAMES[result.frame_detector ?? ""] ?? "Señal"} por fotograma: mín ${pctOf(range.min)} · máx ${pctOf(range.max)}`);
     await wait(STEP_MS);
   }
 
@@ -136,27 +116,24 @@ async function renderAnalysisSteps(result: AnalysisResult): Promise<void> {
   for (const key of MODEL_SEQUENCE) {
     const signal = models[key];
     if (signal === undefined) continue;
-    const ruling = isDecisive(result, key);
-    addLog(`${MODEL_NAMES[key]}: señal ${pctOf(signal)}${ruling ? "" : " (orientativo)"}`, ruling && signal > 0.5 ? "note" : "done");
+    addLog(`${MODEL_NAMES[key]}: señal ${pctOf(signal)}`, signal > 0.5 ? "note" : "done");
     await wait(STEP_MS);
   }
 
   const suspects = result.suspicious_seconds ?? [];
-  if (result.frames_analyzed) {
-    addLog(
-      suspects.length
-        ? `Momentos sospechosos: ${suspects.map((s) => `${s.second}s`).join(" · ")}`
-        : "Sin momentos sospechosos señalados",
-      suspects.length ? "note" : "done",
-    );
-    await wait(STEP_MS);
-  }
+  addLog(
+    suspects.length
+      ? `Momentos sospechosos: ${suspects.map((s) => `${s.second}s`).join(" · ")}`
+      : "Sin momentos sospechosos señalados",
+    suspects.length ? "note" : "done",
+  );
+  await wait(STEP_MS);
 
   if (result.caveat) {
     addLog(
       result.prediction === "Suspect"
         ? "Dictamen con reserva: revisar el peritaje manual"
-        : "Nota del dictamen: señal facial atribuida a filtros o procesado de cámara",
+        : "El dictamen lleva una nota: léela antes de concluir",
       "note",
     );
     await wait(STEP_MS);
@@ -166,8 +143,8 @@ async function renderAnalysisSteps(result: AnalysisResult): Promise<void> {
     const maps = result.explanation.frames?.length ?? 0;
     addLog(
       maps > 1
-        ? `Mapas de calor explicativos: ${maps}, uno por fotograma analizado (EigenCAM fusionado de los peritos)`
-        : "Mapa de calor explicativo generado (EigenCAM fusionado de los peritos)",
+        ? `Mapas de calor explicativos: ${maps}, uno por fotograma leído (EigenCAM fusionado de los detectores)`
+        : "Mapa de calor explicativo generado (EigenCAM fusionado de los detectores)",
     );
     await wait(STEP_MS);
   }

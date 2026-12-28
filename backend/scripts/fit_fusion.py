@@ -3,7 +3,7 @@
 Uso, desde backend/:
 
     python -m scripts.fit_fusion --senales resultados_eval/senales.jsonl
-    python -m scripts.fit_fusion --senales … --detectores video_generated,face_forgery
+    python -m scripts.fit_fusion --senales … --detectores face_forgery,scene_generated
     python -m scripts.fit_fusion --senales … --precision 0.95
     python -m scripts.fit_fusion --senales … --manifiesto manifiesto.csv --salida otra_carpeta
 

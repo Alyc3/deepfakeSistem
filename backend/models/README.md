@@ -1,63 +1,38 @@
 # Modelos Y Procedimiento De Determinación
 
-Este documento describe, paso a paso, cómo CertiFace determina si un video (o
-una imagen) es **real** o **falso**, y cataloga cada modelo de este
-directorio con su **Nombre Estándar** — formato de escritura con mayúscula
-inicial en cada palabra — que es la forma canónica de referirse a ellos en
-documentación, informes periciales y comunicación del equipo.
+Este documento describe, paso a paso, cómo CertiFace determina si un video es **real** o
+**falso**, y cataloga cada modelo de este directorio con su **Nombre Estándar** — formato de
+escritura con mayúscula inicial en cada palabra —, la forma canónica de referirse a ellos en
+documentación, informes periciales y comunicación del equipo. Solo se analizan videos.
 
 ---
 
 ## Catálogo De Modelos
 
-| Nombre Estándar | Archivo | Arquitectura | Entrenado Sobre | Función | Licencia |
-|---|---|---|---|---|---|
-| **Detector Facial YuNet** | `Detector_Facial_YuNet.onnx` (227 KB) | YuNet (DNN, ONNX) | Rostros en contexto general | Localiza y recorta el rostro más grande de cada fotograma | MIT |
-| **Detector De Síntesis GAN** | `Detector_De_Sintesis_GAN.pth` (16 MB) | EfficientNet-B0 | 140k Real and Fake Faces (StyleGAN) | Reconoce rostros 100 % sintéticos de GAN clásica | Propio |
-| **Detector De Face Swap** | `Detector_De_Face_Swap.pth` (267 MB) | EfficientNet-B7 noisy-student | DFDC — Deepfake Detection Challenge | Reconoce caras intercambiadas en video | MIT ([ganador del DFDC](https://github.com/selimsef/dfdc_deepfake_challenge)) |
-| **Detector De Difusión Facial** | `Detector_De_Difusion_Facial/` (355 MB) | SigLIP2 base, 512 px | OpenDeepfake-Preview (rostros de generación moderna) | Reconoce rostros generados por difusión | Apache 2.0 ([origen](https://huggingface.co/prithivMLmods/deepfake-detector-model-v1)) |
-| **Sonda De Escena Generada** | `Sonda_De_Escena_Generada/` (2 GB) | SigLIP2-SO400M + DINOv2-L (LoRA fusionado) | OpenFake — ~100k imágenes generales, 25+ generadores | Reconoce generación en el **encuadre completo**, no solo el rostro | MIT ([origen](https://huggingface.co/Bombek1/ai-image-detector-siglip-dinov2)) |
+| Nombre Estándar | Clave API | Etiqueta | Modelo | Qué Mira | Archivo | Licencia |
+|---|---|---|---|---|---|---|
+| **Detector Facial YuNet** | — | — | YuNet (ONNX) | Localiza el rostro más grande y sus cinco puntos | `Detector_Facial_YuNet.onnx` (227 KB) | MIT |
+| **Detector De Rostro Manipulado** | `face_forgery` | ROSTRO | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Intercambio o reanimación: 12 rostros alineados | `Detector_De_Rostro_Manipulado.safetensors` (1,3 GB) | MIT |
+| **Detector De Rostro Sintético** | `face_synthesis` | ROSTRO SINTÉTICO | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Rostros generados por completo: los mismos 12 | `Detector_De_Rostro_Sintetico.safetensors` (1,3 GB) | CC BY-NC 4.0, acceso con cuenta |
+| **Detector Temporal** | `temporal_trace` | RASTRO TEMPORAL | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | El ritmo entre fotogramas: 8 del primer segundo | `Detector_Temporal/` (2,4 GB) | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
+| **Sonda De Escena Generada** | `scene_generated` | ESCENA | SigLIP2-SO400M + DINOv2-L | Generación en el encuadre completo: 3 encuadres | `Sonda_De_Escena_Generada/` (2,9 GB) | MIT |
 
-Correspondencia con las claves de la API (`models` en la respuesta de
-`POST /predict`):
+Las claves aparecen en `models` (la señal de cada detector) y en `explanation.weights` (la
+ponderación del mapa de calor).
 
-| Nombre Estándar | Clave API | Etiqueta En La Interfaz |
-|---|---|---|
-| Detector De Síntesis GAN | `synthesis_gan` | GAN |
-| Detector De Face Swap | `faceswap_dfdc` | FACE SWAP |
-| Detector De Difusión Facial | `diffusion_modern` | DIFUSIÓN |
-| Sonda De Escena Generada | `scene_generated` | ESCENA |
+> ⚠️ **Los pesos de los cuatro detectores no se versionan en git** (GitHub limita los archivos
+> a 100 MB). En un clon nuevo, reconstrúyelos desde `backend/` con
+> `python scripts/fetch_models.py`: descarga siempre la misma revisión de cada fuente. TwinD
+> exige aceptar antes [sus condiciones](https://huggingface.co/yermandy/TwinD) y ejecutar
+> `hf auth login`.
 
-Las mismas claves se usan en `explanation.weights` (la ponderación del mapa
-de calor explicativo, Paso 7).
+Todos se guardan en `safetensors` (solo tensores, sin código) y se usan mapeados desde el
+disco: no se copian en memoria. No hay descargas mientras se analiza.
 
-Todos los pesos se cargan desde este directorio en el arranque, en modo
-seguro (`torch.load` con `weights_only`); los checkpoints de terceros se
-convirtieron una única vez a archivos de solo-tensores. No hay descargas en
-tiempo de ejecución.
+## Fusión Calibrada
 
-> ⚠️ **Los tres pesos grandes no se versionan en git** (límite de 100 MB por
-> archivo de GitHub). En un clon nuevo, reconstrúyelos con
-> `python scripts/fetch_models.py` desde `backend/` — descarga de las fuentes
-> oficiales listadas abajo y aplica las mismas conversiones.
-
-## Fusión Calibrada De Video (Vigente)
-
-El dictamen de **video** lo da `models/fusion.json`: cuatro detectores y unos pesos
-aprendidos de 400 videos etiquetados (200 auténticos y 200 manipulados, 2026-12-28).
-Las **imágenes** siguen con los modelos y la cascada anteriores.
-
-| Nombre Estándar | Clave API | Modelo | Qué Mira | Licencia | Decisión |
-|---|---|---|---|---|---|
-| **Sonda De Escena Generada** | `scene_generated` | SigLIP2 + DINOv2 | 3 encuadres | MIT | Se queda: es la que más aporta |
-| **Detector Temporal** | `temporal_trace` | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | 8 fotogramas del primer segundo | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) | Entra |
-| **Detector De Rostro Sintético** | `face_synthesis` | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Rostro alineado, 12 fotogramas | CC BY-NC 4.0, acceso con cuenta | Entra |
-| **Detector De Rostro Manipulado** | `face_forgery` | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Los mismos rostros | MIT | Entra |
-| **Detector De Video Generado** | `video_generated` | [WaveRep](https://github.com/grip-unina/WaveRep-SyntheticVideoDetection) (NeurIPS 2025) | Encuadre: 8 recortes de 504 px | GRIP-UNINA, sin ánimo de lucro | Fuera: no mejora el conjunto |
-| **Detector De Face Swap** | `faceswap_dfdc` | EfficientNet-B7 (DFDC, 2020) | Rostro | MIT | Fuera de video: rinde como el azar (AUC 0,51) |
-
-Los detectores de síntesis GAN y difusión facial tampoco intervienen en video. Lo que
-queda fuera ni se descarga ni se ejecuta para analizar un video.
+El dictamen lo da `models/fusion.json`: los pesos y umbrales aprendidos de 400 videos
+etiquetados (200 auténticos y 200 manipulados, 2026-12-28).
 
 | Sobre los mismos 400 videos | Regla anterior | Fusión |
 |---|---|---|
@@ -67,7 +42,7 @@ queda fuera ni se descarga ni se ejecuta para analizar un video.
 | Videos en que se pronuncia | 64,7 % | 52,3 % |
 
 La fusión se abstiene más (**INDICIOS**) porque solo se pronuncia donde alcanza un 90 %
-de precisión. Su AUC es 0,868 (0,827–0,908). La regla anterior se recalculó sin la
+de precisión. Su AUC es 0,868 (0,827–0,908). La regla anterior se recalculó sin su
 salvaguarda GAN, que no se midió: con ella certificaría como mucho lo mismo.
 
 **Límites conocidos.** Los falsos recientes proceden de cinco generadores y 13 personas.
@@ -77,7 +52,7 @@ Con un generador que no vio al ajustarse rinde de forma desigual: AUC de 0,66 (d
 **Cómo se calibra** (en un equipo con los videos; usa la GPU si hay):
 
 ```bash
-python scripts/fetch_models.py --evaluacion      # una vez
+python scripts/fetch_models.py                   # una vez
 python -m scripts.evaluate_videos --data RUTA    # RUTA contiene Real/ y Fake/
 ```
 
@@ -106,167 +81,89 @@ y, como sus derivados, no admite uso comercial.
 
 ## Enlaces De Origen
 
-Procedencia exacta de cada modelo y qué transformación se le aplicó al
-incorporarlo:
-
 | Nombre Estándar | Origen | Transformación aplicada |
 |---|---|---|
-| **Detector Facial YuNet** | [opencv/opencv_zoo — face_detection_yunet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (archivo `face_detection_yunet_2023mar.onnx`) | Ninguna; se usa el ONNX oficial tal cual |
-| **Detector De Síntesis GAN** | Entrenamiento propio en Google Colab sobre el dataset [140k Real and Fake Faces](https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces) (Kaggle, xhlulu) | Ninguna |
-| **Detector De Face Swap** | [selimsef/dfdc_deepfake_challenge — release 0.0.1](https://github.com/selimsef/dfdc_deepfake_challenge/releases/tag/0.0.1), checkpoint `final_888_DeepFakeClassifier_tf_efficientnet_b7_ns_0_40` | Convertido a archivo de solo-tensores (el checkpoint original de 2020 traía metadatos numpy incompatibles con el modo seguro de `torch.load`) |
-| **Detector De Difusión Facial** | [prithivMLmods/deepfake-detector-model-v1](https://huggingface.co/prithivMLmods/deepfake-detector-model-v1) (Hugging Face) | Se descartaron los checkpoints intermedios de entrenamiento; se conserva solo `model.safetensors` y sus configs |
-| **Sonda De Escena Generada** | [Bombek1/ai-image-detector-siglip-dinov2](https://huggingface.co/Bombek1/ai-image-detector-siglip-dinov2) (Hugging Face) | Convertido a solo-tensores; los adaptadores LoRA se fusionan en los backbones al cargar (equivalente en inferencia). Incluye los configs del backbone [google/siglip2-so400m-patch14-384](https://huggingface.co/google/siglip2-so400m-patch14-384) para construir sin red |
+| **Detector Facial YuNet** | [opencv/opencv_zoo — face_detection_yunet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (`face_detection_yunet_2023mar.onnx`) | Ninguna |
+| **Detector De Rostro Manipulado** | [yermandy/GenD_PE_L](https://huggingface.co/yermandy/GenD_PE_L) | Ninguna |
+| **Detector De Rostro Sintético** | [yermandy/TwinD](https://huggingface.co/yermandy/TwinD) | Ninguna |
+| **Detector Temporal** | [Jack97/CaDet](https://huggingface.co/Jack97/CaDet) sobre [DINOv3 ViT-L](https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m) | Adaptadores fusionados en los backbones |
+| **Sonda De Escena Generada** | [Bombek1/ai-image-detector-siglip-dinov2](https://huggingface.co/Bombek1/ai-image-detector-siglip-dinov2) | LoRA fusionados en los backbones, en fp32 |
 
 ---
 
-## Procedimiento De Determinación En Video (Regla Anterior)
-
-> Los pasos 3 a 5 describen la regla que se aplica **solo si falta `models/fusion.json`**. Con
-> la fusión, los sustituye la sección «Fusión Calibrada De Video»: un mapa de calor por
-> fotograma leído (12) y momentos sospechosos según el detector de rostro.
+## Procedimiento De Determinación
 
 ```mermaid
 flowchart TD
-    A[Video recibido] --> B[Extracción de 24 fotogramas<br/>repartidos, con marca de tiempo]
-    B --> C[Detector Facial YuNet<br/>recorta el rostro de cada fotograma]
-    C --> D[Cada rostro pasa por los tres peritos]
-    D --> E2[Detector De Face Swap<br/>nivel sostenido en 3 fotogramas seguidos]
-    D --> E1[Síntesis GAN y Difusión Facial<br/>mediana · orientativas]
-    B --> S[Sonda De Escena Generada<br/>mediana de 4 encuadres]
-    E2 --> F{Regla de dictamen<br/>app/video_rule.py}
-    S --> F
-    E1 -. salvaguarda GAN .-> F
-    F -- "Escena ≥ 0.8 o face swap<br/>sostenido > 0.5" --> G[MANIPULADO]
-    F -- "Escena < 0.5, sin pareja de<br/>disparos y GAN < 0.5" --> I[SIN MANIPULACIÓN]
-    F -- "Resto: escena intermedia,<br/>face swap breve o GAN alta" --> J[INDICIOS<br/>con nota para el perito]
+    A[Video recibido] --> B[24 fotogramas repartidos<br/>con marca de tiempo]
+    A --> C[Primer segundo<br/>fotogramas consecutivos]
+    B --> Y[Detector Facial YuNet<br/>localiza y endereza el rostro]
+    Y --> D1[Rostro Manipulado<br/>media de 12 rostros]
+    Y --> D2[Rostro Sintético<br/>media de 12 rostros]
+    B --> D4[Escena Generada<br/>mediana de 3 encuadres]
+    C --> D3[Detector Temporal<br/>una lectura]
+    D1 --> F{Fusión calibrada<br/>probabilidad conjunta}
+    D2 --> F
+    D3 --> F
+    D4 --> F
+    F -- "≥ fake_above" --> G[MANIPULADO]
+    F -- "≤ real_below" --> I[REAL]
+    F -- "entre ambos" --> J[INDICIOS<br/>con nota para el perito]
 ```
 
 ### Paso 1 — Ingesta Y Extracción
 
-El video se valida (formato, ≤ 10 MB) y se escriben hasta **24 fotogramas
-muestreados a intervalos regulares** de toda la línea de tiempo, cada uno con
-su marca de tiempo en segundos. Si OpenCV no puede decodificar el códec, el
-análisis se detiene con un error explícito (HTTP 422) — nunca se emite
-veredicto sobre material ilegible.
+El archivo se valida (MP4, MOV, AVI, MKV o WebM; ≤ 10 MB). Cualquier otro formato se rechaza
+con HTTP 415, y una fotografía declarada como video, con 422. Se extraen hasta **24
+fotogramas** repartidos por toda la línea de tiempo, con su marca de tiempo, y los primeros
+fotogramas consecutivos para el Detector Temporal. Si OpenCV no puede decodificar el video,
+el análisis se detiene con HTTP 422: nunca se dictamina sobre material ilegible.
 
-> **Cadena de custodia.** Antes de que el material llegue hasta aquí, la
-> aplicación web calcula su huella SHA-256 y la contrasta con la que el perito
-> anotó al recibir la evidencia (ver el README raíz). La comprobación es del
-> cliente y **no bloquea el análisis**: una discrepancia se advierte y queda
-> escrita en el dictamen, pero el procedimiento de determinación que sigue es
-> exactamente el mismo. El backend no participa en esa verificación.
+> **Cadena de custodia.** La aplicación web calcula la huella SHA-256 del material y la
+> contrasta con la que el perito anotó al recibirlo (ver el README raíz). Una discrepancia
+> queda escrita en el dictamen, pero el procedimiento que sigue es el mismo.
 
-### Paso 2 — Recorte Facial
+### Paso 2 — Localización Del Rostro
 
-El **Detector Facial YuNet** localiza el rostro más grande de cada fotograma
-y lo recorta con un margen del 35 %. Esto es determinante: los peritos fueron
-entrenados con rostros que ocupan todo el encuadre, y pasarles el fotograma
-entero haría que el fondo dominara el veredicto. Si un fotograma no tiene
-rostro detectable se analiza completo y queda registrado; si ningún fotograma
-tiene rostro, el dictamen lo advierte (`faces_detected: 0`).
+El **Detector Facial YuNet** localiza el rostro más grande de cada fotograma. Con sus cinco
+puntos se endereza y encuadra igual que en el entrenamiento de los detectores faciales. Si
+ningún fotograma tiene rostro, esos detectores no opinan y el dictamen lo advierte.
 
-### Paso 3 — Evaluación Por Los Tres Peritos
+### Paso 3 — Lectura De Los Detectores
 
-Cada recorte facial pasa por los tres especialistas, cada uno experto en una
-familia de manipulación distinta:
+Cada detector entrega sus lecturas y se resumen en una señal por video: la **media** en los
+faciales y la **mediana** en la escena, que prefiere los encuadres que el rostro no domina.
+Si uno falla, el análisis continúa sin él y el dictamen lo dice.
 
-- **Detector De Síntesis GAN** — busca los artefactos de textura de las GAN
-  clásicas (StyleGAN).
-- **Detector De Face Swap** — busca los bordes de mezcla e inconsistencias
-  del intercambio de caras.
-- **Detector De Difusión Facial** — busca la firma de los generadores
-  modernos por difusión.
+### Paso 4 — Dictamen
 
-Cada uno emite una probabilidad de manipulación **por fotograma**, visible en
-el log (`p_gan`, `p_swap`, `p_diff`).
+Las señales se tipifican y se suman con los pesos de `fusion.json`. Ningún peso es negativo,
+una señal ausente no suma ni resta y ninguna lectura cuenta más allá de tres desviaciones.
 
-### Paso 4 — Agregación
-
-| Señal | Estadística | Papel | Razón forense |
-|---|---|---|---|
-| Face Swap | **Nivel sostenido**: el máximo, entre todas las ventanas de 3 fotogramas seguidos con rostro, de la puntuación mínima de la ventana | Decide | Un intercambio de rostro dura todo el plano y dispara el detector en fotogramas consecutivos; sus falsas alarmas en video auténtico (perfiles, rostros pequeños, desenfoque) son picos breves |
-| Sonda De Escena | **Mediana de 4 encuadres** repartidos, preferentemente donde el rostro no domina | Decide | Es la única señal que delata el video generado por completo; con 4 lecturas, una aislada alta pesa menos que con 2 |
-| Síntesis GAN | Mediana sobre los fotogramas con rostro | Orientativa y salvaguarda | No separa en material de redes; con mediana ≥ 0.5 impide certificar autenticidad, pero no condena |
-| Difusión Facial | Mediana sobre los fotogramas con rostro | Orientativa | En material de redes puntúa más alto lo auténtico que lo generado: los filtros y la recompresión imitan su firma |
-
-### Paso 5 — Decisión
-
-La regla vive en `app/video_rule.py`, sin dependencias de los modelos, y la
-comparten producción, el script de calibración y las pruebas:
-
-1. **MANIPULADO** si la escena alcanza 0.8 (generación global) o el face swap
-   se sostiene por encima de 0.5 en 3 fotogramas seguidos. La confianza es la
-   señal que condenó.
-2. **SIN MANIPULACIÓN** si la escena está limpia (< 0.5), el face swap no
-   encadena ni dos disparos y la mediana GAN queda por debajo de 0.5.
-3. **INDICIOS** en el resto, con una nota que explica cada duda: lectura de
-   escena intermedia (0.5–0.8), face swap breve (dos fotogramas seguidos) o
-   síntesis GAN alta sin corroborar.
-
-Los umbrales salen de la calibración del 2026-11-11 sobre 71 videos de redes
-sociales (36 auténticos, 35 manipulados entre face swap y generación
-completa), elegidos con validación cruzada dejando uno fuera. Errores graves:
-2 auténticos condenados y 1 manipulado certificado, frente a 25 y 0 con la
-regla anterior (máximo de los tres peritos). Detalle y procedimiento para
-volver a medir: `python -m scripts.calibrate_catalog` (ver el README raíz).
-
-La sonda se ejecuta siempre en video (4 × ~20-27 s en CPU). Las **imágenes**
-conservan la cascada anterior (condena corroborada, contraprueba de escena
-cuando solo condena la difusión y verificación de todo «Real»), descrita en
-`predict_image` de `app/model.py`: el catálogo de calibración no incluía
-imágenes.
-
-### Paso 6 — Dictamen
-
-| Sello | Valor API | Significado |
+| Sello | Valor API | Cuándo |
 |---|---|---|
-| **MANIPULADO** (naranja) | `Fake` | Manipulación detectada, con corroboración o generación global confirmada |
-| **INDICIOS** (ámbar, borde discontinuo) | `Suspect` | Señal sin corroborar o inconclusa; el campo `caveat` explica la reserva y el perito decide con las métricas |
-| **REAL** (moss) | `Real` | En video: escena limpia y sin face swap sostenido ni breve (GAN y difusión son orientativas). En imagen: los tres peritos limpios. El porcentaje orienta la decisión del perito |
+| **MANIPULADO** (naranja) | `Fake` | La probabilidad conjunta alcanza `fake_above` (0,743) |
+| **REAL** (moss) | `Real` | No supera `real_below` (0,166) |
+| **INDICIOS** (ámbar) | `Suspect` | Entre ambos: el sistema no alcanza la precisión exigida y decide el perito. `caveat` explica la reserva |
 
-El dictamen incluye siempre el desglose por modelo (la señal decisoria
-marcada con ▸), los fotogramas analizados y con rostro, la puntuación por
-fotograma (`frame_scores`) y los **momentos sospechosos** con marca de tiempo
-(`suspicious_seconds`, fotogramas de face swap > 0.6) para revisión manual
-directa en la línea de tiempo.
+El dictamen incluye la señal de cada detector (la más alta, marcada con ▸), la puntuación por
+fotograma (`frame_scores`) y, salvo en los videos dados por auténticos, los **momentos
+sospechosos** (`suspicious_seconds`, lecturas de rostro por encima de 0,6).
 
-### Paso 7 — Mapa De Calor Explicativo (EigenCAM)
+### Paso 5 — Mapa De Calor Explicativo (EigenCAM)
 
-Para que el perito respalde el dictamen, el sistema genera **un mapa de calor
-que fusiona la atención de todos los peritos que participaron**, superpuesto
-sobre el fotograma completo. En video no se produce uno solo: se produce
-**uno por cada fotograma analizado (los 24)**, cada uno coloreado con la
-señal de su propio instante, más el **destacado** — el de mayor señal, el
-único que puede incorporar el CAM de la sonda de escena, cuya lectura es
-global y no por fotograma. Así el perito no ve una foto fija de la evidencia,
-sino cómo evoluciona la atención de los detectores a lo largo del video.
-Implementado en `backend/app/explain.py` sin dependencias externas.
+Hay **un mapa por cada fotograma que leyó el detector guía** (12, el facial), coloreado con la
+señal de su instante, y un **destacado** con el detector que más pesa en ese video. Se
+implementa en `backend/app/explain.py`.
 
-**Método.** EigenCAM: primer componente principal (SVD) de las activaciones
-de la última capa de cada modelo — sin gradientes, aplicable a CNN y ViT por
-igual. Anclajes: `_bn1` + swish del B0 (7×7, el mismo tensor que devuelve
-`extract_features`), `encoder.bn2` del B7 (12×12, con el letterbox de entrada
-deshecho), `post_layernorm` del SigLIP facial (parches 14×14) y de la torre
-SigLIP del ensemble de escena (cuando la sonda participó).
+**Método.** EigenCAM: primer componente principal de los últimos tokens de parche de cada
+detector, sin gradientes. Se dibuja con las activaciones guardadas durante el análisis, sin
+una segunda pasada. El Detector Temporal no tiene mapa: su señal está entre fotogramas.
 
-**Coste.** Calcular 24 mapas re-ejecutando los modelos costaría una segunda
-pasada de inferencia completa. En su lugar, `FacialCapture` engancha las tres
-capas **una sola vez** y congela el EigenCAM de cada fotograma según se
-puntúa: lo que se guarda es una rejilla diminuta (7×7, 12×12, 14×14) y el
-coste añadido es la SVD por fotograma, del orden de milisegundos. El mapa de
-los 24 fotogramas sale, en la práctica, gratis.
-
-**Fusión.** Cada mapa se normaliza 0-1; los faciales se reubican en la caja
-del rostro dentro del fotograma completo y el de escena cubre el encuadre
-(este último, solo si su lectura fue **relevante para el veredicto** —
-≥ 0.5, es decir, confirmó o levantó sospecha; una lectura descartada por la
-decisión no pinta el mapa). La fusión es un **máximo ponderado por píxel**:
+**Fusión.** Cada mapa se sitúa sobre el fotograma completo y se combinan por **máximo
+ponderado por píxel**, con wᵢ = señal de cada detector:
 
     fusionado(x) = maxᵢ( wᵢ · camᵢ(x) )
-
-con wᵢ = señal por-fotograma de cada detector. Cada punto refleja así la
-evidencia del perito más fuerte en ese punto, en **probabilidad absoluta**,
-sin que un promedio la diluya.
 
 **Presentación forense.** La evidencia se convierte a escala de grises
 atenuada, de modo que **todo color en el mapa es señal**, nunca color propio
@@ -292,19 +189,28 @@ El resultado viaja en el campo `explanation` de la respuesta: el destacado
 muestra el destacado en grande y la tira completa debajo, recorrible. Un
 fallo del mapa —de uno o de todos— nunca afecta al veredicto.
 
-### Imágenes
+---
 
-El procedimiento es el mismo con un solo "fotograma": recorte facial, tres
-peritos, y las mismas reglas de reserva y zona gris usando la imagen completa
-como encuadre para la Sonda De Escena Generada.
+## Modelos Retirados
+
+Se retiraron el 2026-12-28, junto con el análisis de fotografías. Los informes ya emitidos
+conservan sus nombres.
+
+| Nombre Estándar | Clave API | Modelo | Motivo |
+|---|---|---|---|
+| **Detector De Síntesis GAN** | `synthesis_gan` | EfficientNet-B0, entrenamiento propio sobre [140k Real and Fake Faces](https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces) (StyleGAN) | No separaba en video de redes sociales |
+| **Detector De Face Swap** | `faceswap_dfdc` | EfficientNet-B7, [ganador del DFDC](https://github.com/selimsef/dfdc_deepfake_challenge) (2020) | Rinde como el azar en los 400 videos (AUC 0,51) |
+| **Detector De Difusión Facial** | `diffusion_modern` | [SigLIP2 base](https://huggingface.co/prithivMLmods/deepfake-detector-model-v1) | Puntuaba más alto lo auténtico: los filtros y la recompresión imitan su firma |
+| **Detector De Video Generado** | `video_generated` | [WaveRep](https://github.com/grip-unina/WaveRep-SyntheticVideoDetection) (NeurIPS 2025) | No mejora el conjunto |
+
+Los pesos del Detector De Síntesis GAN, de entrenamiento propio, siguen en el historial de
+git (commit `47f51e0`).
 
 ---
 
 ## Límites Declarados
 
-Cada perito conoce su familia y su época. Manipulaciones de familias no
-vistas en entrenamiento —face swap comercial de última generación,
-reenactment, generadores futuros— pueden atenuarse hasta la zona gris o
-escapar. El diseño de tres sellos garantiza que la incertidumbre nunca se
-presenta como certeza: cuando el sistema no puede corroborar, lo dice
-(**INDICIOS**) y entrega las métricas para que decida el perito.
+Cada detector conoce su familia y su época: un generador que ninguno vio puede quedar en la
+zona intermedia o escapar. Los tres sellos evitan que la incertidumbre se presente como
+certeza: cuando el sistema no alcanza la precisión exigida, lo dice (**INDICIOS**) y entrega
+las métricas para que decida el perito.

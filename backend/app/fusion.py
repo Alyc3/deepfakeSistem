@@ -1,18 +1,16 @@
 """Fusión calibrada: de las señales de los detectores a un dictamen de video.
 
-Sin dependencias de los modelos (no importa torch), como app.video_rule: la
-comparten producción, la evaluación y las pruebas.
+Sin dependencias de los modelos (no importa torch): la comparten producción, la
+evaluación y las pruebas.
 
 En lugar de umbrales escritos a mano, combina las señales con una regresión
 logística ajustada sobre videos etiquetados (scripts/fit_fusion.py). El ajuste
-vive en models/fusion.json; mientras ese archivo no exista, el dictamen de
-video lo sigue dando app.video_rule.
+vive en models/fusion.json.
 
 Decisiones del diseño:
 
 - Pesos nunca negativos. Cada detector mide indicios de manipulación: que uno
-  "reste" solo puede deberse a un atajo de la muestra (calidad, filtros), como
-  el detector de difusión facial, que puntúa más alto lo auténtico.
+  "reste" solo puede deberse a un atajo de la muestra (calidad, filtros).
 - Una señal ausente (video sin rostro) no aporta ni a favor ni en contra.
 - La probabilidad supone tantos auténticos como manipulados: no hereda la
   proporción del catálogo con que se ajustó.
@@ -26,13 +24,11 @@ import math
 from pathlib import Path
 from statistics import fmean, median
 
-from app.video_rule import SWAP_SUSTAIN_FRAMES, sustained_level
-
 FUSION_PATH = Path(__file__).resolve().parent.parent / "models" / "fusion.json"
 
 FACE_DETECTORS = ("face_forgery", "face_synthesis")
 # Detectores que pueden participar, en el orden en que se informan.
-DETECTORS = ("video_generated", "face_forgery", "face_synthesis", "temporal_trace", "scene_generated", "faceswap_dfdc")
+DETECTORS = ("face_forgery", "face_synthesis", "temporal_trace", "scene_generated")
 # Lecturas por video de los detectores más lentos. Con 16 y 4 el acierto es el mismo
 # (diferencia de AUC −0,000, IC 95 % ±0,008, en 400 videos) y tardan un tercio más.
 FACE_FRAMES, SCENE_FRAMES = 12, 3
@@ -76,9 +72,9 @@ def sigmoid(value: float) -> float:
 def video_signals(readings: dict) -> dict:
     """Una señal por detector a partir de sus lecturas (`{clave: [valor, …]}`).
 
-    Los detectores nuevos entregan logits (el temporal, su puntuación tipificada)
-    y se promedian, como en sus artículos. Los heredados entregan probabilidades y
-    conservan su agregado de producción. Sin lecturas, la señal es None.
+    Los detectores faciales entregan logits, y el temporal, su puntuación tipificada: se
+    promedian, como en sus artículos. La sonda de escena entrega probabilidades y se toma
+    su mediana. Sin lecturas, la señal es None.
     """
     signals = {}
     for key in DETECTORS:
@@ -89,8 +85,6 @@ def video_signals(readings: dict) -> dict:
             signals[key] = None
         elif key == "scene_generated":
             signals[key] = logit(median(values))
-        elif key == "faceswap_dfdc":
-            signals[key] = logit(sustained_level(values, SWAP_SUSTAIN_FRAMES))
         else:
             signals[key] = fmean(values)
     return signals
@@ -141,6 +135,6 @@ class Fusion:
         return "Suspect", round(p * 100, 2), " ".join(filter(None, (CAVEAT_INCONCLUSIVE, note)))
 
 
-def load(path: Path = FUSION_PATH):
-    """El ajuste vigente, o None si todavía no se ha calibrado."""
-    return Fusion(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else None
+def load(path: Path = FUSION_PATH) -> Fusion:
+    """El ajuste vigente."""
+    return Fusion(json.loads(path.read_text(encoding="utf-8")))

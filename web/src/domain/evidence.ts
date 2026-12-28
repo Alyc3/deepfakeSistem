@@ -2,26 +2,17 @@
  * Dominio — Material cuestionado.
  *
  * Reglas de admisión de la evidencia: qué formatos acepta el laboratorio y
- * hasta qué tamaño. Son las mismas que aplicaba el cliente de escritorio;
- * el navegador solo cambia de dónde salen los bytes.
+ * hasta qué tamaño. Solo se analizan videos.
  */
 
-/** Mismo límite que el cliente de escritorio. */
 export const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 
 /**
- * El backend decide entre `predict_image` y `predict_video` mirando el
- * `content_type` del archivo subido (backend/app/main.py), así que el MIME
- * debe ir correcto. Se deriva de la extensión porque el navegador deja
- * `file.type` vacío en varios contenedores de video (.mkv, .avi).
+ * El backend solo admite estos `content_type` (backend/app/forensic_workflow.py).
+ * Se derivan de la extensión porque el navegador deja `file.type` vacío en
+ * varios contenedores de video (.mkv, .avi).
  */
 export const MIME_TYPES: Record<string, string> = {
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".png": "image/png",
-  ".webp": "image/webp",
-  ".bmp": "image/bmp",
-  ".gif": "image/gif",
   ".mp4": "video/mp4",
   ".mov": "video/quicktime",
   ".avi": "video/x-msvideo",
@@ -32,7 +23,8 @@ export const MIME_TYPES: Record<string, string> = {
 /** Filtro del selector de archivos del navegador. */
 export const ACCEPT_ATTRIBUTE = Object.keys(MIME_TYPES).join(",");
 
-export type EvidenceKind = "image" | "video";
+/** Motivo con que se rechaza cualquier archivo que no sea un video admitido. */
+export const UNSUPPORTED_FORMAT = "Formato no soportado. Solo se analizan videos MP4, MOV, AVI, MKV o WebM.";
 
 /** Material admitido, listo para la vista previa y para el análisis. */
 export interface EvidenceFile {
@@ -40,7 +32,6 @@ export interface EvidenceFile {
   name: string;
   size: number;
   mime: string;
-  kind: EvidenceKind;
   /** Los bytes vivos que entregó el navegador. */
   blob: File;
 }
@@ -63,9 +54,9 @@ export function mimeFor(name: string): string | null {
  * Devuelve los metadatos que necesita la interfaz o el motivo del rechazo.
  */
 export function inspectFile(file: File): EvidenceInspection {
-  const mime = mimeFor(file.name) ?? (file.type || null);
-  if (!mime || !(mime.startsWith("image/") || mime.startsWith("video/"))) {
-    return { ok: false, error: "Formato no soportado. Usa una imagen o un video." };
+  const mime = mimeFor(file.name) ?? file.type;
+  if (!Object.values(MIME_TYPES).includes(mime)) {
+    return { ok: false, error: UNSUPPORTED_FORMAT };
   }
 
   if (file.size === 0) {
@@ -82,7 +73,6 @@ export function inspectFile(file: File): EvidenceInspection {
       name: file.name,
       size: file.size,
       mime,
-      kind: mime.startsWith("video/") ? "video" : "image",
       blob: file,
     },
   };

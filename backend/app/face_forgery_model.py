@@ -1,14 +1,13 @@
 """Detectores faciales: intercambio, reanimación o síntesis del rostro.
 
 Dos modelos de los mismos autores con idéntica arquitectura (PE-Core-L y una capa
-lineal) y la misma entrada. Relevan al B7 de DFDC (2020), que da falsas alarmas en
-perfiles y rostros pequeños:
+lineal) y la misma entrada:
 
 - `face_forgery` — Detector De Rostro Manipulado: GenD (WACV 2026), licencia MIT.
   https://github.com/yermandy/GenD
 - `face_synthesis` — Detector De Rostro Sintético: TwinD (2026), entrenado además
   para rostros generados enteros. Pesos CC BY-NC 4.0 (uso no comercial) y acceso
-  con cuenta de Hugging Face; por eso es OPCIONAL.
+  con cuenta de Hugging Face.
   https://github.com/yermandy/TwinD
 
 El recorte debe ser el de su entrenamiento: rostro alineado por los ojos, la
@@ -26,7 +25,7 @@ from PIL import Image
 from torch import nn
 from torchvision import transforms
 
-from app.detector_runtime import MODELS, logger, pick_device, release_memory, square_grid
+from app.detector_runtime import MODELS, load_mapped, logger, pick_device, square_grid
 
 WEIGHTS = {
     "face_forgery": MODELS / "Detector_De_Rostro_Manipulado.safetensors",
@@ -61,18 +60,14 @@ class FaceDetector(nn.Module):
 
 
 @lru_cache(maxsize=2)
-def _load(key: str):
+def load(key: str):
     from safetensors.torch import load_file
 
     # GenD se publicó con otros nombres para las mismas dos piezas.
     state = {name.replace("feature_extractor.backbone.", "backbone.").replace("model.linear.", "head."): tensor
              for name, tensor in load_file(WEIGHTS[key]).items()}
-    model = FaceDetector(normalize=key == "face_forgery")
-    # assign: en CPU los pesos son el propio archivo mapeado, no otra copia en memoria (1,3 GB).
-    model.load_state_dict(state, assign=True)
     device = pick_device(2.5)
-    model.to(device).eval()
-    release_memory()
+    model = load_mapped(lambda: FaceDetector(normalize=key == "face_forgery"), state, device)
     logger.info("Detector facial %s cargado en %s", key, device)
     return model, device
 
@@ -103,6 +98,6 @@ def align(image: Image.Image, landmarks: np.ndarray):
 @torch.inference_mode()
 def score(face: Image.Image, key: str = "face_forgery"):
     """(logit, activaciones [C, 16, 16]) de un rostro ya alineado. Más alto: más indicios."""
-    model, device = _load(key)
+    model, device = load(key)
     value, tokens = model(_transform(face).unsqueeze(0).to(device))
     return value, square_grid(tokens[0, model.backbone.num_prefix_tokens:])

@@ -57,6 +57,8 @@ VERDICTS = {
     "SIN_MANIPULACION": ("SIN MANIPULACIÓN", MOSS_TEXT,
                          "Los detectores no encontraron indicios de manipulación en los fotogramas analizados."),
 }
+# Los tres primeros y «Video generado» ya no se ejecutan: figuran en informes anteriores,
+# que pueden volver a emitirse al guardar la revisión del perito.
 MODELS = {
     "synthesis_gan": ("Síntesis GAN", "Rostros generados por completo (StyleGAN)"),
     "faceswap_dfdc": ("Face swap", "Intercambio de rostro en video (DFDC)"),
@@ -416,8 +418,8 @@ def _verdict_panel(result: dict) -> list[Flowable]:
     return story
 
 
-# En video la regla de dictamen (app/video_rule.py) usa el face swap SOSTENIDO
-# y la sonda de escena; GAN y difusión quedan como orientativas.
+# Informes anteriores a la fusión calibrada (2026-12-28): decidían el face swap SOSTENIDO
+# y la sonda de escena; GAN y difusión eran orientativas.
 VIDEO_DETAILS = {
     "faceswap_dfdc": "Intercambio de rostro sostenido en 3 fotogramas seguidos",
     "scene_generated": "Generación en el encuadre completo (mediana de las sondas)",

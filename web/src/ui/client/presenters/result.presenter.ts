@@ -44,7 +44,7 @@ export function renderArchive(archive?: ArchiveReceipt): void {
 }
 
 export function renderResult(result: AnalysisResult): void {
-  // El backend responde "Real", "Fake" o "Suspect" (backend/app/model.py).
+  // El backend responde "Real", "Fake" o "Suspect" (backend/app/fusion.py).
   state.lastResult = result;
   el.resultTitle.textContent = "Dictamen preliminar";
 
@@ -62,8 +62,8 @@ export function renderResult(result: AnalysisResult): void {
   }
 
   if (result.models) {
-    // Orden descendente; la señal que fija el dictamen va marcada con ▸.
-    el.resultModels.textContent = signalLegend(result.models as Record<string, number>, result.decisive_models);
+    // Orden descendente; la señal más alta va marcada con ▸.
+    el.resultModels.textContent = signalLegend(result.models as Record<string, number>);
     el.resultModels.hidden = false;
   } else {
     el.resultModels.hidden = true;

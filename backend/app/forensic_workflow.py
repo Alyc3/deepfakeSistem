@@ -19,7 +19,7 @@ from app.storage.config import BACKEND, StorageConfig
 from app.storage.ports import Artifact, IntegrityError, StorageError
 
 _inference_lock = threading.Lock()
-ALLOWED_MIMES = {"image/jpeg", "image/png", "image/webp", "image/bmp", "image/gif", "video/mp4", "video/quicktime", "video/x-msvideo", "video/x-matroska", "video/webm"}
+ALLOWED_MIMES = {"video/mp4", "video/quicktime", "video/x-msvideo", "video/x-matroska", "video/webm"}
 
 
 def owned_case(db, case_id, perito):
@@ -33,7 +33,7 @@ async def read_upload(file: UploadFile) -> tuple[bytes, str]:
     try:
         mime = (file.content_type or "").lower()
         if mime not in ALLOWED_MIMES:
-            raise HTTPException(415, "Formato de imagen o video no permitido")
+            raise HTTPException(415, "Solo se admiten videos: MP4, MOV, AVI, MKV o WebM")
         limit = StorageConfig.from_env().max_upload
         contents = bytearray()
         while chunk := await file.read(1024 * 1024):
@@ -148,40 +148,30 @@ def provenance() -> dict:
     return {"files_sha256": inventory, "packages": {name: importlib.metadata.version(name) for name in ["torch", "torchvision", "transformers", "timm", "cryptography"]}}
 
 
-def run_inference(data: bytes, mime: str, progress_callback=None) -> dict:
-    # YuNet y las capturas de activaciones son compartidos: no mezclar solicitudes.
+def run_inference(data: bytes, progress_callback=None) -> dict:
+    notify = progress_callback or (lambda *args, **options: None)
+    texts = {"face": ("inference", "Rostro {}/{} · buscando manipulación o síntesis"),
+             "temporal": ("inference", "Primer segundo del video · buscando la cadencia de los generadores"),
+             "scene": ("scene", "Encuadre completo {}/{} · buscando rastros de generación")}
+
+    def on_reading(kind, current, total, second):
+        stage, message = texts[kind]
+        at = f" · {second:.1f} s" if second is not None and kind != "temporal" else ""
+        notify(stage, message.format(current, total) + at, current=current, total=total, event_id=f"{kind}-{current}")
+
+    # YuNet es compartido: no mezclar solicitudes.
     with _inference_lock:
-        from app.model import VIDEO_FUSION, predict_image, predict_video
+        from app import fusion, video_analysis
         from app.preprocessing import extract_clip, extract_frames
-        if mime.startswith("video/"):
-            if progress_callback:
-                progress_callback("extracting", "Extrayendo fotogramas del video")
-            frames = extract_frames(data)
-            if not frames:
-                raise HTTPException(422, "No se pudo decodificar el video preservado")
-            if progress_callback:
-                progress_callback("inference", "Ejecutando los modelos sobre los fotogramas", total=len(frames))
-            clip = extract_clip(data) if VIDEO_FUSION and "temporal_trace" in VIDEO_FUSION.detectors else None
-            return predict_video(frames, clip=clip, progress_callback=(
-                lambda current, total, second, face, signal: progress_callback(
-                    "inference", f"Fotograma {current}/{total} · "
-                    + (f"{second:.1f} s · " if second is not None else "")
-                    + ("sin rostro" if not face else "rostro examinado" if signal is None
-                       else f"rostro detectado · face swap {signal:.1%}"),
-                    current=current, total=total, event_id=f"frame-{current}"
-                )
-            ) if progress_callback else None, scene_callback=(
-                lambda current, total: progress_callback(
-                    "scene", f"Encuadre completo {current}/{total} · buscando rastros de generación",
-                    current=current, total=total, event_id=f"scene-{current}"
-                )
-            ) if progress_callback else None)
-        if progress_callback:
-            progress_callback("inference", "Ejecutando los modelos sobre la imagen", current=0, total=1)
-        result = predict_image(data)
-        if progress_callback:
-            progress_callback("inference", "Análisis de imagen completado", current=1, total=1, event_id="image-complete")
-        return result
+
+        notify("extracting", "Extrayendo fotogramas del video")
+        frames = extract_frames(data)
+        if not frames:
+            raise HTTPException(422, "No se pudo decodificar el video preservado")
+        if len(frames) == 1:   # OpenCV también abre fotografías, aunque se envíen como video
+            raise HTTPException(422, "La evidencia no es un video: contiene una sola imagen")
+        notify("inference", f"{len(frames)} fotogramas extraídos; ejecutando los detectores")
+        return video_analysis.predict(frames, extract_clip(data), fusion.load(), on_reading)
 
 
 def analyze_and_archive(db, case, evidence, perito, progress_callback=None):
@@ -192,7 +182,7 @@ def analyze_and_archive(db, case, evidence, perito, progress_callback=None):
     data, original, evidence_manifest = verified_working(db, case, evidence, perito)
     started = time.perf_counter()
     try:
-        result = run_inference(data, evidence.mime_type, progress_callback)
+        result = run_inference(data, progress_callback)
     except (OSError, ValueError):
         raise HTTPException(422, "No se pudo interpretar la evidencia preservada") from None
     processing_time = round(time.perf_counter() - started, 2)
