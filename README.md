@@ -16,7 +16,7 @@
 Sistema pericial para casos de **suplantación de identidad** (face swap y
 deepfake), compuesto por una **API de inferencia en FastAPI** y una
 **aplicación web responsive construida en Astro con arquitectura hexagonal**.
-El perito incorpora una imagen o un video con un rostro y el sistema emite un
+El perito incorpora un video con un rostro y el sistema emite un
 dictamen preliminar — **REAL**, **MANIPULADO** o **INDICIOS** — con su confianza
 porcentual.
 
@@ -70,8 +70,8 @@ consulta el `job_id` hasta obtener el resultado.
 │  ├────────────────────────┤  │  POST   │   │ (fotogramas, YuNet) │    │
 │  │ domain/   reglas del   │  │         │   └──────────┬──────────┘    │
 │  │           peritaje     │  │  JSON   │   ┌──────────┴──────────┐    │
-│  ├────────────────────────┤◄─┼─────────│   │ model.py + explain  │    │
-│  │ infrastructure/        │  │         │   │ 3 peritos + sonda   │    │
+│  ├────────────────────────┤◄─┼─────────│   │ video_analysis.py   │    │
+│  │ infrastructure/        │  │         │   │ 4 detectores+fusión │    │
 │  │   fetch · localStorage │  │         │   └─────────────────────┘    │
 │  └────────────────────────┘  │         │                              │
 └──────────────────────────────┘         └──────────────────────────────┘
@@ -87,12 +87,14 @@ deepfakeSistem/
 │   ├── app/
 │   │   ├── main.py            # Aplicación, ReDoc (/docs) y rutas de salud
 │   │   ├── api_docs.py        # Textos de la documentación de la API
-│   │   ├── model.py           # Orquestación: peritos, agregación y veredicto
-│   │   ├── faceswap_model.py  # Detector De Face Swap (B7, DFDC)
-│   │   ├── diffusion_model.py # Detector De Difusión Facial (SigLIP2)
-│   │   ├── scene_model.py     # Sonda De Escena Generada (ensemble)
+│   │   ├── video_analysis.py  # Orquestación: lecturas, dictamen y mapas
+│   │   ├── fusion.py          # De las señales al dictamen (models/fusion.json)
+│   │   ├── face_forgery_model.py   # Rostro manipulado (GenD) y sintético (TwinD)
+│   │   ├── temporal_trace_model.py # Rastro temporal (CaDet)
+│   │   ├── scene_model.py     # Escena generada (SigLIP2 + DINOv2)
+│   │   ├── detector_runtime.py # Carga de pesos mapeados desde el disco
 │   │   ├── explain.py         # Mapa de calor explicativo (EigenCAM fusionado)
-│   │   ├── preprocessing.py   # Fotogramas (OpenCV) y recorte facial (YuNet)
+│   │   ├── preprocessing.py   # Fotogramas (OpenCV) y detección facial (YuNet)
 │   │   ├── forensic_storage.py # Original, copia, reportes y manifiestos cifrados
 │   │   ├── report_pdf.py      # Informe PDF de análisis y observaciones
 │   │   ├── celery_app.py      # Broker/backend Celery sobre Redis
@@ -101,13 +103,16 @@ deepfakeSistem/
 │   ├── deploy/oracle/         # setup.sh (VM nueva), deploy.sh (CI/CD), Compose y Caddy
 │   ├── tests/                 # Pruebas (las ejecuta GitHub Actions)
 │   ├── scripts/
-│   │   └── fetch_models.py    # Reconstruye los pesos no versionados
+│   │   ├── fetch_models.py    # Reconstruye los pesos no versionados
+│   │   ├── evaluate_videos.py # Mide los detectores sobre videos etiquetados
+│   │   └── fit_fusion.py      # Ajusta la fusión y calcula sus métricas
 │   ├── models/                # Ver models/README.md (catálogo y procedimiento)
-│   │   ├── Detector_Facial_YuNet.onnx    # Recorte facial (227 KB)
-│   │   ├── Detector_De_Sintesis_GAN.pth  # Perito 1: síntesis GAN (16 MB)
-│   │   ├── Detector_De_Face_Swap.pth     # Perito 2: face swap, DFDC (267 MB)
-│   │   ├── Detector_De_Difusion_Facial/  # Perito 3: difusión moderna (355 MB)
-│   │   └── Sonda_De_Escena_Generada/     # Sonda de encuadre completo (2 GB)
+│   │   ├── fusion.json                   # Pesos y umbrales calibrados
+│   │   ├── Detector_Facial_YuNet.onnx    # Detección facial (227 KB)
+│   │   ├── Detector_De_Rostro_Manipulado.safetensors  # 1,3 GB
+│   │   ├── Detector_De_Rostro_Sintetico.safetensors   # 1,3 GB
+│   │   ├── Detector_Temporal/            # 2,4 GB
+│   │   └── Sonda_De_Escena_Generada/     # 2,9 GB
 │   └── requirements.txt
 └── web/                       # Aplicación web (Astro + TypeScript)
     ├── src/
@@ -159,18 +164,16 @@ deepfakeSistem/
 | Uso | Un navegador moderno (Chrome, Firefox, Edge, Safari) | — |
 
 No hace falta GPU: si no se detecta CUDA, PyTorch usa la CPU automáticamente
-(y la Sonda De Escena elige dispositivo según la VRAM libre). Tampoco hace
-falta entrenar nada: los pesos propios van en el repositorio y los de
-terceros se reconstruyen con `scripts/fetch_models.py` (paso 4).
+(y cada detector elige dispositivo según la VRAM libre). Tampoco hace
+falta entrenar nada: los pesos se reconstruyen con `scripts/fetch_models.py`
+(paso 4).
 
 ---
 
 ## Puesta en marcha del backend
 
 > **Importante:** `uvicorn` debe lanzarse **desde el directorio `backend/`**.
-> El modelo se carga con la ruta relativa `models/Detector_De_Sintesis_GAN.pth`
-> (`backend/app/model.py`) y el video temporal también se escribe en el
-> directorio de trabajo. Si arrancas desde otro sitio, la carga falla.
+> `app.main:app` se importa desde esa carpeta.
 
 ### 1. Crear el entorno virtual
 
@@ -196,26 +199,26 @@ pip install -r requirements.txt
 
 Son los paquetes directos de la API, modelos, almacenamiento y ejecución
 asíncrona: `fastapi`, `uvicorn[standard]`, `torch`,
-`torchvision`, `efficientnet-pytorch`, `pillow`, `opencv-python-headless`,
+`torchvision`, `pillow`, `opencv-python-headless`,
 `python-multipart` (obligatorio para recibir `multipart/form-data`), `timm`,
-`transformers`, `peft`, `celery[redis]` y `reportlab` (los últimos permiten el
+`transformers`, `safetensors`, `celery[redis]` y `reportlab` (los últimos permiten el
 worker Redis/Celery y el informe PDF). La descarga es
 grande, principalmente por PyTorch y sus bibliotecas CUDA.
 
 ### 4. Descargar los pesos grandes
 
-Los tres modelos de terceros (Face Swap, Difusión, Escena — ~2.7 GB en
-total) **no se versionan en git** por el límite de 100 MB por archivo de
-GitHub. Un script los descarga de sus fuentes oficiales y les aplica las
+Los cuatro detectores (~8 GB en total) **no se versionan en git** por el límite
+de 100 MB por archivo de GitHub. Un script los descarga de sus fuentes oficiales y les aplica las
 mismas conversiones documentadas:
 
 ```bash
 python scripts/fetch_models.py
 ```
 
-Es idempotente: lo ya descargado no se repite. El Detector De Síntesis GAN
-(16 MB, entrenamiento propio) y el Detector Facial YuNet sí van en el
-repositorio.
+Es idempotente: lo ya descargado no se repite. El de rostro sintético (TwinD)
+pide una cuenta de Hugging Face que haya aceptado
+[sus condiciones](https://huggingface.co/yermandy/TwinD): ejecuta antes
+`hf auth login`. El Detector Facial YuNet sí va en el repositorio.
 
 ### 5. (Opcional) Arrancar Redis y el worker de inferencia
 
@@ -264,7 +267,7 @@ token del auth-service con permiso `laboratory`):
 
 ```bash
 curl -i -H "Authorization: Bearer <token>" \
-  -F "file=@../web/public/assets/muestras/sample-fake.jpg" http://127.0.0.1:8000/predict
+  -F "file=@video.mp4;type=video/mp4" http://127.0.0.1:8000/predict
 ```
 
 ---
@@ -300,8 +303,8 @@ el backend de tu equipo.
    evidencia con el material completo en su formato original (sin recortes),
    los controles y el registro de casos; a la **derecha**, el registro del
    análisis paso a paso y el dictamen. En pantallas estrechas las dos columnas
-   se apilan en ese mismo orden. Arrastra un archivo, haz clic para abrir el
-   selector del navegador, o usa las muestras de ejemplo.
+   se apilan en ese mismo orden. Arrastra un video o haz clic para abrir el
+   selector del navegador.
 3. Al incorporar el material se calcula su **huella SHA-256** y aparece el
    panel de **cadena de custodia**. Pega en él la huella que anotaste al
    recibir la evidencia: antes de cada análisis se recalcula sobre el archivo
@@ -317,15 +320,14 @@ el backend de tu equipo.
    moss o **INDICIOS** en ámbar — con su confianza y el desglose por modelo.
 6. El resultado genera un **informe PDF** cifrado y sellado junto al reporte
    JSON y sus láminas. Bajo el dictamen aparece el **mapa de calor explicativo** (EigenCAM
-   fusionado de todos los peritos): las zonas coloreadas son las regiones que
+   fusionado de los detectores): las zonas coloreadas son las regiones que
    sustentaron el veredicto, con la leyenda de ponderación por detector. El
    color va por intensidad en escala de riesgo — verde bajo, amarillo medio,
    naranja/rojo alto —, así que un material auténtico muestra zonas verdes.
-   En video hay **un mapa por cada fotograma analizado**: debajo del grande
-   se despliega la tira de los 24, cada uno con su segundo y su señal
-   coloreada por riesgo, y el destacado (▸) es el de mayor señal. Clic en
-   una miniatura —o `←` / `→`— para recorrerlos; clic en la imagen grande
-   para ampliarla.
+   Hay **un mapa por cada fotograma leído** (12): debajo del grande se
+   despliega la tira, cada uno con su segundo y su señal coloreada por riesgo,
+   y el destacado (▸) es el de mayor señal. Clic en una miniatura para
+   recorrerlos; clic en la imagen grande para ampliarla.
 7. Si el dictamen queda en **INDICIOS**, se abre el **peritaje manual**: un
    checklist de seis observaciones (bordes del rostro, naturalidad de gestos,
    coherencia de iluminación, filtros, momentos sospechosos, origen del
@@ -385,141 +387,31 @@ están en [`docs/DESPLIEGUE_ORACLE.md`](docs/DESPLIEGUE_ORACLE.md).
 > documenta el procedimiento completo de determinación paso a paso (con
 > diagrama de flujo) y el catálogo de modelos con su Nombre Estándar.
 
-El sistema usa **tres peritos faciales complementarios más una sonda de
-escena**, cada uno especialista en una familia de manipulación. En video el
-dictamen lo deciden el **face swap sostenido** y la **sonda de escena**
-(calibrados con un catálogo etiquetado; ver «Calibración» más abajo); GAN y
-difusión se informan como orientativos. En imágenes decide el que más alarma
-levante, con la sonda como segunda opinión sobre el encuadre completo:
+Solo se analizan **videos**. El dictamen combina cuatro detectores con pesos y umbrales
+aprendidos de 400 videos etiquetados (`backend/models/fusion.json`):
 
-| | Perito 1: síntesis GAN | Perito 2: face swap | Perito 3: difusión moderna | Sonda de escena |
-|---|---|---|---|---|
-| Arquitectura | EfficientNet-B0 (propio) | EfficientNet-B7 noisy-student | SigLIP2 base 512 | SigLIP2-SO400M + DINOv2-L (LoRA fusionado) |
-| Entrenado sobre | 140k Real and Fake Faces (StyleGAN) | DFDC (face swap en video) | OpenDeepfake-Preview (rostros) | OpenFake (~100k imágenes generales, 25+ generadores) |
-| Detecta | Rostros 100 % sintéticos (GAN clásica) | Caras intercambiadas en video | Generación por difusión en el rostro | Generación en el **encuadre completo** |
-| Origen | Entrenamiento propio en Colab ([dataset en Kaggle](https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces)) | [Ganador del DFDC](https://github.com/selimsef/dfdc_deepfake_challenge) (MIT) | [prithivMLmods/deepfake-detector-model-v1](https://huggingface.co/prithivMLmods/deepfake-detector-model-v1) (Apache 2.0) | [Bombek1/ai-image-detector-siglip-dinov2](https://huggingface.co/Bombek1/ai-image-detector-siglip-dinov2) (MIT) |
-| Pesos | `Detector_De_Sintesis_GAN.pth` (16 MB) | `Detector_De_Face_Swap.pth` (267 MB) | `Detector_De_Difusion_Facial/` (355 MB) | `Sonda_De_Escena_Generada/` (2 GB) |
-| Entrada | 224×224, recorte facial | 380×380 isotrópico con relleno | 512×512 (processor propio) | 384/392, fotograma completo |
+| Detector | Clave API | Qué mira | Lecturas por video |
+|---|---|---|---|
+| **Rostro manipulado** (GenD) | `face_forgery` | Intercambio o reanimación del rostro | 12 rostros alineados |
+| **Rostro sintético** (TwinD) | `face_synthesis` | Rostros generados por completo | Los mismos 12 rostros |
+| **Rastro temporal** (CaDet) | `temporal_trace` | La cadencia que dejan los generadores entre fotogramas | 8 fotogramas del primer segundo |
+| **Escena generada** (SigLIP2 + DINOv2) | `scene_generated` | Rastros de generación en el encuadre completo | 3 encuadres |
 
-La sonda de escena es el modelo más caro (~20-27 s por imagen en CPU). En
-**video** examina siempre **4 encuadres** repartidos (preferentemente aquellos
-en los que el rostro no domina) y decide su mediana. En **imágenes** solo se
-invoca para resolver ambigüedades: cuando la condena viene únicamente del
-detector de difusión (¿generación global o filtro facial?) o cuando un «Real»
-arrastra señal de generación en zona gris. Sus pesos se convirtieron a
-solo-tensores y los LoRA se fusionan en los backbones al cargar (equivalente
-en inferencia; la cuantización int8 se probó y se descartó por degradar el
-resultado).
+La probabilidad conjunta decide: por encima de `fake_above` es **MANIPULADO**, por debajo
+de `real_below` es **REAL** y, entre ambos umbrales, **INDICIOS**: el sistema solo se
+pronuncia donde alcanza el 90 % de precisión sobre los videos de calibración. En ellos,
+acierta el 89,5 % de las veces en que se pronuncia (IC 95 %: 84,7–93,5) y lo hace en el
+52,3 % de los videos.
 
-Los pesos del segundo modelo se convirtieron una única vez desde el
-checkpoint del release oficial a un archivo de solo-tensores, para poder
-cargarlos con el modo seguro (`weights_only`) de `torch.load`.
+Los modelos anteriores (síntesis GAN, face swap de DFDC, difusión facial) y el análisis de
+fotografías se retiraron el 2026-12-28; el motivo y las mediciones están en
+[backend/models/README.md](backend/models/README.md#modelos-retirados).
 
-En video (24 fotogramas muestreados) la regla vive en
-`backend/app/video_rule.py`, sin dependencias de los modelos, y la comparten
-producción, el script de calibración y las pruebas:
+**Calibrar de nuevo** (en un equipo con los videos, desde `backend/`):
 
-- **Face swap sostenido.** Un intercambio de rostro dura todo el plano, así
-  que el B7 se dispara en fotogramas **consecutivos**; sus falsas alarmas en
-  video auténtico (perfiles, rostros pequeños, desenfoque) son picos breves.
-  Se mide el nivel que la señal mantiene durante 3 fotogramas seguidos con
-  rostro (`models.faceswap_dfdc`): por encima de 0.5 condena; si solo se
-  sostiene en 2, el dictamen queda en `Suspect`.
-- **Sonda de escena** (mediana de 4 encuadres): ≥ 0.8 condena en solitario
-  (generación del video completo); < 0.5 es entorno limpio; entre ambos,
-  `Suspect`.
-- **`Real`** exige escena limpia, ningún par de disparos de face swap y la
-  mediana de síntesis GAN por debajo de 0.5 (salvaguarda: la GAN no condena,
-  pero impide certificar autenticidad).
-- **GAN y difusión son orientativas.** Con material de redes sociales, el
-  detector de difusión puntuó más alto los videos auténticos que los
-  generados (los filtros y la recompresión imitan su firma), y la GAN no
-  separaba. Se informan en `models`, pero ni condenan ni pintan los mapas
-  de calor de la secuencia.
-
-Solo el detector de face swap, y solo en fotogramas con rostro, alimenta
-`suspicious_seconds`: los fotogramas que superan 0.6 y que el perito debería
-revisar a mano con su marca de tiempo.
-
-#### Fusión calibrada (detectores de 2025-2026)
-
-La regla anterior no basta con video moderno. `backend/app/fusion.py` la releva
-en cuanto existe `backend/models/fusion.json`: combina detectores recientes (video
-generado, rostro manipulado y rastro temporal) con pesos aprendidos de videos
-etiquetados. Modelos, licencias y procedimiento:
-[backend/models/README.md](backend/models/README.md#fusión-calibrada-de-video-candidatos-de-2025-2026).
-
-#### Calibración
-
-`python -m scripts.calibrate_catalog` (desde `backend/`, con la API
-detenida) ejecuta el pipeline real sobre `backend/Catologo de videos/Real` y
-`/Fake`, registra todas las señales y escribe `backend/calibracion/resumen.md`:
-matriz de confusión, separabilidad (AUC) de cada señal, errores y la regla
-vigente simulada sobre las mediciones. Con el catálogo de 71 videos de redes
-sociales (36 auténticos, 35 manipulados) medido el 2026-11-11:
-
-| Regla | Real → Fake | Fake → Real | Aciertos | Aciertos donde se pronuncia | Suspect |
-|---|---|---|---|---|---|
-| Anterior (máximo de 3 peritos) | 25 / 36 | 0 / 35 | 52 % | 60 % | 9 |
-| Vigente | 2 / 36 | 1 / 35 | 66 % | 94 % | 21 |
-
-Los umbrales se eligieron con validación cruzada dejando uno fuera (los
-mismos ganaron en 69 de 71 particiones). Son 71 videos de una sola fuente:
-conviene ampliar el catálogo y volver a medir antes de darlos por cerrados.
-`suspicious_seconds`, los fotogramas que superan 0.6 y que el perito debería
-revisar a mano con su marca de tiempo.
-
-### Arquitectura del perito 1
-
-**EfficientNet-B0** adaptado a clasificación binaria. Se instancia con
-`EfficientNet.from_name('efficientnet-b0', num_classes=2)`
-(`backend/app/model.py`): `from_name` construye la arquitectura **sin**
-descargar los pesos de ImageNet, porque a continuación se cargan los pesos
-propios del entrenamiento.
-
-- **4 052 175 parámetros** repartidos en 360 tensores.
-- La capa final `_fc` es de `1280 → 2`: dos logits, uno por clase.
-- Tamaño en disco: 16,3 MB.
-
-### Entrenamiento
-
-| Aspecto | Detalle |
-|---|---|
-| Dataset | [140k Real and Fake Faces](https://www.kaggle.com/datasets/xhlulu/140k-real-and-fake-faces) (Kaggle, de xhlulu) |
-| Partición | 100 000 imágenes de entrenamiento / 20 000 de validación |
-| Épocas | 3 |
-| Precisión | ~99,7 % en entrenamiento |
-| Entorno | Google Colab (GPU gratuita) |
-
-Las imágenes falsas del dataset proceden de **StyleGAN**. Esto condiciona por
-completo el alcance del modelo, como se explica en [limitaciones](#limitaciones-conocidas).
-
-### Convención de clases
-
-Este es el detalle más fácil de confundir al tocar el código:
-
-| Índice | Clase |
-|---|---|
-| `0` | **Fake** (generado por IA) |
-| `1` | **Real** |
-
-Se deduce de dos puntos coherentes entre sí:
-
-- `backend/app/model.py:30` — `label = "Real" if predicted_class.item() == 1 else "Fake"`
-- `backend/app/model.py:45` — `probabilities[0][0]` se acumula como *fake score*,
-  es decir, la probabilidad de la clase `0`.
-
-### Preprocesamiento
-
-Idéntico para imágenes y para cada fotograma de video (`backend/app/model.py:15`):
-
-1. `Resize((224, 224))` — tamaño de entrada nativo de EfficientNet-B0.
-2. `ToTensor()` — pasa a tensor y escala los valores a `[0, 1]`.
-3. `Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])` — las
-   estadísticas estándar de ImageNet, las mismas que se usaron al entrenar.
-
-Cualquier cambio en estos valores invalida los pesos: el modelo espera
-exactamente esta distribución de entrada.
+```bash
+python -m scripts.evaluate_videos --data RUTA    # RUTA contiene Real/ y Fake/
+```
 
 ---
 
@@ -538,96 +430,52 @@ exactamente esta distribución de entrada.
 | `tasks.py`, `local_jobs.py` | Ejecución del análisis en el worker Celery o en la propia API |
 | `storage/` | Cifrado, firma de manifiestos y almacén de objetos (R2 o local) |
 
-El tipo de análisis (imagen o video) se decide con el **`content_type` del
-archivo** (`forensic_workflow.run_inference`). Por eso la web envía el MIME
-correcto: el navegador deja vacío el tipo de varios contenedores de video, así
+Solo se admiten videos: la API rechaza con `415` cualquier otro **`content_type`**
+(`forensic_workflow.read_upload`) y con `422` una fotografía enviada como si fuera
+video. Por eso la web envía el MIME correcto: el navegador deja vacío el tipo de varios contenedores de video, así
 que el MIME se deduce de la extensión (`web/src/domain/evidence.ts`).
 
 El navegador llama al BFF Astro en el mismo origen. El backend mantiene CORS
 configurable mediante `ALLOWED_ORIGINS`; no se deben usar orígenes abiertos en
 producción.
 
-### `model.py` — orquestación de peritos y veredicto
+### `video_analysis.py` y `fusion.py` — lecturas y dictamen
 
-Es el director del peritaje. Cada modelo vive en su propio módulo
-(`faceswap_model.py`, `diffusion_model.py`, `scene_model.py`; el Detector De
-Síntesis GAN, por herencia histórica, vive aquí mismo) y todos se cargan
-**una sola vez al importar**, con `model.eval()` y toda la inferencia bajo
-`torch.no_grad()`. Cada módulo gestiona su propio `device`: los detectores
-por-fotograma suben a GPU si existe, y la Sonda De Escena comprueba la VRAM
-libre antes de decidir (en GPUs de ~4 GiB se queda en CPU y cede la GPU a
-quienes corren 24 veces por video).
+`measure` pasa el video por los detectores y anota sus lecturas crudas; `predict` las
+convierte en dictamen, señales comparables y mapas de calor. La evaluación usa el mismo
+`measure` que producción. `fusion.py` no depende de los modelos: tipifica cada señal, la
+combina con los pesos de `models/fusion.json` y aplica los dos umbrales. Una señal ausente
+(video sin rostro) no suma ni resta, y un detector que falla no detiene el análisis: el
+dictamen lo advierte.
 
-`predict_image` y `predict_video` comparten el mismo esqueleto:
+La respuesta expone `models` (señal de cada detector, de 0 a 1), `raw_signals`,
+`frame_scores` y `suspicious_seconds`: la trazabilidad de dónde salió el dictamen.
 
-1. Recorte facial (YuNet) → los tres peritos faciales puntúan el recorte.
-2. Video: face swap **sostenido** en fotogramas consecutivos con rostro y
-   **sonda de escena** sobre 4 encuadres; la regla (`video_rule.py`) da
-   `Fake`, `Real` o `Suspect` con su nota. GAN y difusión se agregan por
-   mediana como orientativas.
-3. Imagen: cascada de decisión: condena corroborada → `Fake`; condena solo
-   por difusión → contraprueba con la Sonda De Escena (cuatro salidas,
-   Paso 5); candidato a `Real` → verificación sistemática de escena; señal
-   en zona gris → `Suspect`.
-4. Mapa de calor explicativo (`explain.py`) sobre el fotograma más
-   incriminatorio, dentro de un `try/except`: su fallo nunca afecta al
-   veredicto.
+### `detector_runtime.py` — carga de los modelos
 
-Cada fotograma queda en el log con sus tres probabilidades (`p_gan`,
-`p_swap`, `p_diff`), y la respuesta expone `frame_scores` (en video, el face
-swap de cada fotograma con rostro), los agregados en `models`,
-`decisive_models` (qué detectores decidieron) y `scene_probes` (cada lectura
-de la sonda) — la trazabilidad completa de dónde salió el veredicto.
+Los cuatro detectores se cargan al arrancar con sus pesos **mapeados desde el disco**
+(`safetensors`): no se copian en memoria y el sistema puede soltarlos y releerlos. Así
+caben en una VM de 12 GB.
 
 ### `explain.py` — mapa de calor explicativo
 
-Genera la evidencia visual del dictamen: **EigenCAM** (primer componente
-principal de las activaciones, vía SVD, sin gradientes ni dependencias
-externas) por cada perito que participó, fusionado por máximo ponderado y
-superpuesto sobre el fotograma completo.
-
-En video se produce **un mapa por cada fotograma analizado** (los 24), cada
-uno con la señal de su propio instante, más el destacado (el de mayor señal,
-el único que incorpora el CAM de la sonda de escena). Para que eso no cueste
-una segunda pasada de inferencia, `FacialCapture` engancha las capas de
-interés una sola vez y congela el EigenCAM de cada fotograma **mientras los
-peritos puntúan**: lo que se guarda es una rejilla de 7×7, 12×12 o 14×14, y
-el coste añadido es una SVD por fotograma.
-
-Los detalles del método, los anclajes por arquitectura y la semántica de la
-intensidad están en el Paso 7 de
-[backend/models/README.md](backend/models/README.md); el contrato del campo
-`explanation` está en la sección de la API.
+**EigenCAM** (primer componente principal de las activaciones, sin gradientes) de cada
+detector, fusionado por máximo ponderado y superpuesto sobre el fotograma completo. Hay un
+mapa por cada fotograma que leyó el detector guía, más el destacado. Se dibujan con las
+activaciones guardadas durante el análisis: no hay una segunda pasada de inferencia, y un
+fallo aquí nunca afecta al dictamen.
 
 ### `preprocessing.py` — detección facial y extracción de fotogramas
 
-**Recorte facial (`crop_largest_face`).** El modelo fue entrenado con rostros
-alineados que ocupan todo el encuadre; pasarle un fotograma de video completo
-—rostro pequeño más fondo— rompe esa distribución y el veredicto lo termina
-dominando el fondo, no la cara. Por eso, antes de clasificar, se detecta el
-rostro más grande con **YuNet** (`cv2.FaceDetectorYN`, modelo ONNX de
-[opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) incluido en
-`backend/models/`) y se recorta con un margen del 35 %. La función devuelve
-`(imagen, encontrado, bbox)`: la caja en píxeles del encuadre original
-permite reubicar el mapa de calor sobre el fotograma completo. Si no hay
-rostro detectable se analiza la imagen completa como último recurso (bbox =
-encuadre entero), se avisa en el log y `faces_detected` lo refleja en la
-respuesta. Esto aplica tanto a imágenes como a cada fotograma de video.
+**Detección facial.** **YuNet** (`cv2.FaceDetectorYN`, de
+[opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet))
+localiza el rostro más grande y sus cinco puntos, con los que `face_forgery_model.align` lo
+endereza como en el entrenamiento de los detectores.
 
-**Extracción (`extract_frames`, hasta 24 fotogramas con marca de tiempo).** Escribe el video en un
-archivo temporal **de nombre único** (dos peticiones simultáneas ya no se
-pisan), que se elimina siempre en un `finally`. Muestrea a intervalos
-regulares para cubrir todo el video:
-
-```python
-step = max(total_frames // max_frames, 1)
-```
-
-Cada fotograma se convierte de BGR (orden de canales de OpenCV) a RGB (el que
-espera el modelo). Si OpenCV no puede abrir o decodificar el video —códec no
-soportado—, devuelve una lista vacía y el endpoint responde **422** con la
-causa, en lugar del veredicto sin sentido (o el error 500 por división entre
-cero) que producía antes.
+**Extracción.** `extract_frames` reparte hasta 24 fotogramas por **todo** el video, aunque
+el contenedor declare mal su duración, y `extract_clip` toma los 31 primeros consecutivos
+para el detector temporal. Si OpenCV no puede decodificar el video, el endpoint responde
+**422** con la causa.
 
 ---
 
@@ -697,7 +545,7 @@ de trabajo antes de encolar la inferencia. Eso tiene tres consecuencias de dise�
    `CERTIFACE_API_URL`.
 2. El **MIME se determina por extensión** con la tabla del dominio, no por lo
    que declare el navegador (que deja vacío el tipo de varios contenedores de
-   video). Es justo lo que el backend necesita para distinguir imagen de video.
+   video). El backend rechaza lo que no llegue declarado como video.
 3. El adaptador HTTP es el **único** archivo del frontend que menciona rutas,
    verbos o códigos de estado.
 
@@ -709,13 +557,12 @@ salud usa 5 segundos.
 
 `inspectFile` (`src/domain/evidence.ts`) rechaza antes de enviar nada:
 
-- extensiones fuera de la lista soportada (`.jpg`, `.jpeg`, `.png`, `.webp`,
-  `.bmp`, `.gif`, `.mp4`, `.mov`, `.avi`, `.mkv`, `.webm`);
+- lo que no sea un video soportado (`.mp4`, `.mov`, `.avi`, `.mkv`, `.webm`);
 - archivos de más de **10 MB**;
 - archivos vacíos o ilegibles.
 
-La misma función valida venga el archivo del selector, del arrastre o de las
-muestras de demostración: hay un solo punto de entrada (`admitFile`).
+La misma función valida venga el archivo del selector, del arrastre o del
+expediente.
 
 ### Cadena de custodia: la huella del material
 
@@ -844,21 +691,16 @@ es `completed` (con el resultado) o `failed`.
 
 ## Limitaciones conocidas
 
-- **Generalización.** Cada perito conoce su familia: el B0 la síntesis
-  StyleGAN, el B7 el face swap del dataset DFDC (2020), el SigLIP2 la
-  generación moderna por difusión. Manipulaciones de familias que ninguno vio
-  en entrenamiento —face swap comercial de última generación, reenactment,
-  generadores futuros— pueden escapar a los tres. Es la carrera
+- **Generalización.** Con un generador que no vio al calibrarse, el sistema rinde
+  de forma desigual: AUC de 0,66 a 0,96 según cuál. Los generadores futuros
+  pueden escapar, y conviene recalibrar cuando aparezcan. Es la carrera
   armamentística documentada del campo, no una peculiaridad de este proyecto;
   la aplicación muestra este aviso junto a cada resultado.
-- **El modelo espera rostros.** Fue entrenado con un dataset de caras. El
-  detector YuNet recorta el rostro antes de clasificar; si no encuentra
-  ninguno, el sistema analiza el encuadre completo, lo advierte y marca
-  `faces_detected: 0` — ese veredicto no es significativo.
-- **Muestreo de video limitado.** Se examinan hasta 24 fotogramas repartidos,
-  no todos. La agregación top-3 está pensada para que los artefactos
-  intermitentes no se diluyan; aun así, `frame_scores` y
-  `suspicious_seconds` permiten auditar de dónde salió cada veredicto.
+- **Espera un rostro.** Si YuNet no encuentra ninguno, el dictamen se apoya solo
+  en el encuadre y el primer segundo, lo advierte y marca `faces_detected: 0`.
+- **Muestreo limitado.** Se extraen hasta 24 fotogramas repartidos y se leen 12
+  rostros y 3 encuadres; el detector temporal solo ve el primer segundo. Una
+  manipulación breve puede quedar fuera.
 - **Sensibilidad a la compresión.** Recompresiones fuertes del video alteran
   los artefactos que el modelo usa como señal y pueden sesgar el veredicto en
   cualquier dirección.
@@ -872,15 +714,15 @@ es `completed` (con el resultado) o `failed`.
 
 | Síntoma | Causa y solución |
 |---|---|
-| `FileNotFoundError: models/Detector_De_Sintesis_GAN.pth` | Lanzaste `uvicorn` desde otro directorio. Hazlo desde `backend/`. |
+| `Faltan los pesos de: …` al arrancar | Ejecuta `python scripts/fetch_models.py` desde `backend/`. |
 | `Form data requires "python-multipart"` | Falta esa dependencia: `pip install -r requirements.txt`. |
 | La barra de estado dice «Backend fuera de línea» | El backend no está arrancado, o la URL configurada no coincide. Verifica con `curl http://127.0.0.1:8000/`, revisa `CERTIFACE_API_URL` en `web/.env` y reinicia la web. |
 | El acceso —o la verificación de integridad— dice que el navegador no ofrece criptografía segura | Estás sirviendo el laboratorio por `http://` contra una IP. Web Crypto solo existe en contextos seguros: usa `localhost` o publica por HTTPS. |
 | La huella no coincide y el material parece el mismo | Comprueba que el acta registre la huella del **archivo original** y no la de una copia recomprimida (WhatsApp, exportaciones de edición y algunas descargas re-codifican el video y cambian todos sus bits). El aviso es correcto: ese archivo no es el que se recibió. |
 | El panel de custodia no aparece | Solo se muestra con material cargado. Si aparece pero la huella dice «no disponible», es el contexto inseguro de la fila anterior. |
 | «Failed to fetch» al analizar, con el backend en marcha | El navegador bloqueó la petición por CORS o por contenido mixto (página HTTPS llamando a un backend HTTP). Revisa `allow_origins` en `backend/app/main.py` y sirve ambos por el mismo esquema. |
-| Un video se analiza como si fuera imagen | La extensión no está en la tabla de MIME de `web/src/domain/evidence.ts`. Añádela allí. |
-| Todo video da el mismo veredicto | Revisa el log del backend: `faces_detected` por fotograma y los `p_fake` individuales dicen si el detector encuentra el rostro y cómo puntúa cada fotograma. Si `rostro=no` en todos, el material no tiene caras detectables de frente. |
+| «Solo se admiten videos» (HTTP 415) | El archivo no es MP4, MOV, AVI, MKV ni WebM. Las fotografías no se analizan. |
+| Muchos videos quedan en INDICIOS | El sistema solo se pronuncia donde alcanza la precisión exigida al calibrar (`--precision` de `scripts/fit_fusion.py`). Bajarla da más dictámenes y más errores. |
 | El video no se puede decodificar (HTTP 422) | El códec no lo soporta OpenCV. Recodifica a MP4/H.264, por ejemplo: `ffmpeg -i entrada -c:v libx264 -crf 23 salida.mp4`. |
-| El análisis de un video se agota por tiempo | En CPU los tres peritos faciales suman ~2 s por fotograma (~45–55 s por video), más la sonda de escena (~20-30 s por sonda; en video, 4 sondas siempre) y ~2–5 s del mapa de calor. Si se agota, sube `PREDICT_TIMEOUT_MS` en `web/src/infrastructure/http/http-forensics-api.ts` o reduce `max_frames` en `extract_frames`. |
+| El análisis de un video tarda | En CPU son varios minutos: 24 lecturas de rostro, el primer segundo y 3 encuadres. La interfaz espera hasta 15 minutos. |
 | La vista previa aparece en blanco | El formato del contenedor de video no lo soporta el navegador (por ejemplo, ciertos `.mkv`). El análisis sigue funcionando: la vista previa y la inferencia son independientes. |
