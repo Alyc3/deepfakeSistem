@@ -21,7 +21,7 @@ interface HeatmapView {
 let view: HeatmapView | null = null;
 
 const secondLabel = (second: number | null): string =>
-  second != null ? `t=${second}s` : "IMAGEN";
+  second != null ? `t=${second}s` : "SIN MARCA DE TIEMPO";
 
 /** Pinta en el visor grande el fotograma `position` de la tira. */
 function showFrame(position: number): void {
@@ -97,9 +97,8 @@ export function renderHeatmap(result: AnalysisResult): void {
     return;
   }
 
-  // En imagen no hay tira: el único mapa es el de la propia imagen. En video
-  // el destacado se muestra a través de la tira, para que el visor grande y
-  // la selección compartan una sola fuente de verdad.
+  // El destacado se muestra a través de la tira, para que el visor grande y la
+  // selección compartan una sola fuente de verdad.
   const frames = explanation.frames ?? [];
   view = { explanation, frames };
 
@@ -113,10 +112,7 @@ export function renderHeatmap(result: AnalysisResult): void {
     el.heatmapStrip.replaceChildren();
     el.heatmapStripWrap.hidden = true;
     el.heatmapImage.src = explanation.image;
-    el.heatmapFrame.textContent =
-      explanation.second != null
-        ? `FOTOGRAMA t=${explanation.second}s — EL DE MAYOR SEÑAL`
-        : "IMAGEN ANALIZADA";
+    el.heatmapFrame.textContent = `${secondLabel(explanation.second)} — EL DE MAYOR SEÑAL`;
     el.heatmapWeights.textContent =
       `PONDERACIÓN: ${signalLegend(explanation.weights ?? {})}`;
   }

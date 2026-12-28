@@ -1,4 +1,5 @@
 ---
+import { ACCEPT_ATTRIBUTE } from "@domain/evidence";
 ---
 <section id="analysis-view" class="analysis-view" hidden>
   <header class="analysis-screen-header">
@@ -8,15 +9,14 @@
 
   <section id="evidence-workflow" class="surface evidence-workflow" hidden>
     <div class="surface-heading"><div><span class="metric-label">PRESERVACIÓN FORENSE</span><h2>Ingreso de evidencia</h2></div></div>
-    <div class="workflow-guide"><span class="workflow-guide-number">01</span><div><strong>Selecciona el archivo que se analizará.</strong><p>Se calculará su SHA-256 en el navegador. Tras confirmar la huella original, se guardará el original y se creará una copia de trabajo para el análisis.</p></div></div>
+    <div class="workflow-guide"><span class="workflow-guide-number">01</span><div><strong>Selecciona el video que se analizará.</strong><p>MP4, MOV, AVI, MKV o WebM, hasta 10 MB. Se calculará su SHA-256 en el navegador. Tras confirmar la huella original, se guardará el original y se creará una copia de trabajo para el análisis.</p></div></div>
     <div class="workflow-body">
-      <label class="field"><span>Video o imagen de evidencia</span><input id="case-evidence-file" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm" /></label>
+      <label class="field"><span>Video de evidencia</span><input id="case-evidence-file" type="file" accept={ACCEPT_ATTRIBUTE} /></label>
       <div id="evidence-preview" class="evidence-preview" hidden>
-        <video id="evidence-video-preview" controls playsinline preload="metadata" hidden></video>
-        <img id="evidence-image-preview" alt="Vista previa de la evidencia" hidden />
+        <video id="evidence-video-preview" controls playsinline preload="metadata"></video>
         <p id="evidence-preview-caption" class="case-summary-meta"></p>
       </div>
-      <p id="evidence-hash-state" class="workflow-status" role="status">Selecciona una evidencia para calcular su huella SHA-256.</p>
+      <p id="evidence-hash-state" class="workflow-status" role="status">Selecciona un video para calcular su huella SHA-256.</p>
       <label class="field"><span>Hash SHA-256 original de referencia</span><input id="reference-hash" class="text-input" spellcheck="false" autocomplete="off" placeholder="Pega los 64 caracteres hexadecimales" /></label>
       <div class="workflow-actions"><button id="create-evidence-copy" class="primary-button" type="button" disabled>Guardar original y crear copia</button><button id="analyze-case-evidence" class="primary-button" type="button" disabled>Analizar copia</button></div>
       <div id="case-original-download" class="case-original-download"></div>

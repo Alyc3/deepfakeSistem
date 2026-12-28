@@ -13,7 +13,8 @@ import CasesView from "./CasesView.astro";
 interface Props { user: IdentityUser; permissions: Permission[]; section: string; policy: AccessPolicy; sidebarCollapsed?: boolean; }
 const { user, permissions, section, policy, sidebarCollapsed = false } = Astro.props;
 const available = SECTIONS.filter((item) => permissions.includes(item.permission));
-const active = SECTIONS.find((item) => item.id === section)!;
+// El laboratorio no figura en el menú, pero tiene su propia página.
+const active = SECTIONS.find((item) => item.id === section) ?? { label: "Laboratorio" };
 const personName = [user.first_name, user.last_name].filter(Boolean).join(" ");
 const name = personName || user.email;
 // Saludo neutro: el servicio de usuarios no guarda el género, y deducirlo del nombre se equivocaría.
