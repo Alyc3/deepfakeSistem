@@ -483,7 +483,8 @@ async def finalize_report(case_id: uuid.UUID, report_id: uuid.UUID, body: Finali
     bundle = await run_in_threadpool(storage.archive_report, result, str(case.id), str(evidence.id), str(report.id), str(perito.id), perito.external_auth_id,
         evidence_manifest, original, previous_document["provenance"], {"artifact_id": str(row.id), "uri": row.storage_uri, "sha256": row.sha256}, pdf_bytes)
     rows = await run_in_threadpool(add_bundle, db, bundle, case, evidence, perito, report)
-    report.expert_conclusions = body.expert_conclusions
+    # `analysis_reports` es de solo inserción (migrations/0001): un UPDATE lo rechaza PostgreSQL.
+    # La conclusión vive en el informe sellado, de donde la leen el resumen y el control de revisión única.
     await audit(db, perito, request, "EXPERT_REPORT_REVISION_ARCHIVED", evidence, {"report_id": str(report_id), "previous_artifact_id": str(row.id)})
     return receipt(case, evidence, report, rows)
 

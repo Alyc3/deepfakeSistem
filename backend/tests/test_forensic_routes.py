@@ -3,7 +3,7 @@ import io
 import uuid
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.testclient import TestClient
@@ -54,6 +54,38 @@ class ForensicRouteTests(TestCase):
             response = self.client.post(f"/api/v1/cases/{self.case_id}/reports/{uuid.uuid4()}/finalize", json={"expert_conclusions": "No debe generar un segundo PDF final"})
             self.assertEqual(response.status_code, 409)
             storage.archive_report.assert_not_called()
+
+    def test_final_report_is_archived_without_updating_the_append_only_row(self):
+        from app.models_db import AnalysisReport, Evidence
+
+        class AppendOnlyReport:
+            id, expert_conclusions = uuid.uuid4(), None
+
+            def __setattr__(self, name, value):
+                raise AssertionError(f"analysis_reports no admite UPDATE: {name}")
+
+        report = AppendOnlyReport()
+        query = MagicMock()
+        query.filter.return_value.with_for_update.return_value.first.return_value = report
+        evidence = MagicMock()
+        evidence.filter.return_value.first.return_value = SimpleNamespace(id=uuid.uuid4(), sha256_working_copy="0" * 64)
+        self.db.query.side_effect = lambda model: {AnalysisReport: query, Evidence: evidence}.get(model, MagicMock())
+        storage = MagicMock()
+        storage.read.return_value = b'{"result": {"prediction": "Fake"}, "provenance": {}}'
+        conclusions = "Se confirma la manipulación tras revisar la secuencia."
+        archived = SimpleNamespace(id=uuid.uuid4(), kind="pdf", sha256="0" * 64, size_bytes=1, retention={"verified": True})
+        with patch("app.forensic_routes.owned_case", return_value=SimpleNamespace(id=uuid.UUID(self.case_id))), \
+                patch("app.forensic_routes.get_storage", return_value=storage), \
+                patch("app.forensic_routes.descriptors", return_value=(MagicMock(), MagicMock())), \
+                patch("app.forensic_routes.verified_working", return_value=(b"", MagicMock(), MagicMock())), \
+                patch("app.forensic_routes.with_plates", return_value={}), \
+                patch("app.forensic_routes.build_forensic_pdf", return_value=b"%PDF"), \
+                patch("app.forensic_routes.add_bundle", return_value=[archived]), \
+                patch("app.forensic_routes.record_audit_event", new_callable=AsyncMock) as recorded:
+            response = self.client.post(f"/api/v1/cases/{self.case_id}/reports/{report.id}/finalize", json={"expert_conclusions": conclusions})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(storage.archive_report.call_args.args[0]["expert_conclusions"], conclusions)
+        self.assertEqual(recorded.call_args.kwargs["action"], "EXPERT_REPORT_REVISION_ARCHIVED")
 
     def test_other_users_case_cannot_be_ingested_or_analyzed(self):
         self.db.query.return_value.filter.return_value.first.return_value = None
