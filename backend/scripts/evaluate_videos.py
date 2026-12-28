@@ -2,10 +2,10 @@
 
 Uso, desde backend/ y con el entorno virtual activado:
 
-    python scripts/fetch_models.py --evaluacion        # una vez: descarga los detectores
+    python scripts/fetch_models.py                     # una vez: descarga los detectores
     python -m scripts.evaluate_videos --data RUTA      # RUTA contiene Real/ y Fake/
     python -m scripts.evaluate_videos --data RUTA --limite 2     # prueba rápida, 2 por clase
-    python -m scripts.evaluate_videos --data RUTA --detectores video_generated,face_forgery
+    python -m scripts.evaluate_videos --data RUTA --detectores face_forgery,scene_generated
 
 Usa la GPU si hay. Es reanudable: cada video se guarda al terminar y, si se corta,
 la misma orden sigue donde quedó. Si más adelante se descarga otro detector, solo
@@ -86,7 +86,7 @@ def main():
     wanted = tuple(args.detectores.split(",")) if args.detectores else available
     if set(wanted) - set(available):
         parser.error(f"No reconocidos o sin descargar: {sorted(set(wanted) - set(available))}. "
-                     "Ejecuta: python scripts/fetch_models.py --evaluacion")
+                     "Ejecuta: python scripts/fetch_models.py")
     missing = [k for k in DETECTORS if k not in wanted]
     print("Detectores: " + ", ".join(wanted) + (f"  (sin medir: {', '.join(missing)})" if missing else ""), flush=True)
 

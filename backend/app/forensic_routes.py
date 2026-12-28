@@ -30,7 +30,7 @@ from app.validators import sha256_or_none
 router = APIRouter(dependencies=[Depends(require_laboratory)], responses=errors(*AUTH_ERRORS))
 CASES, ANALYSIS, JOBS, ARCHIVE = "Expedientes", "Evidencias y análisis", "Trabajos de análisis", "Archivo forense"
 UPLOAD_ERRORS = (409, 413, 415, 422)
-EVIDENCE_FILE = "Imagen o video (JPEG, PNG, WebP, BMP, GIF, MP4, MOV, AVI, MKV o WebM)."
+EVIDENCE_FILE = "Video (MP4, MOV, AVI, MKV o WebM)."
 EXPECTED_SHA256 = "Huella SHA-256 calculada en el cliente (64 caracteres hexadecimales). Si no coincide, se rechaza con 409."
 EVIDENCE_ID = "Evidencia ya subida al expediente. Alternativa a `file`."
 logger = logging.getLogger("certiface.forensics")
@@ -183,7 +183,7 @@ async def list_cases(q: Optional[str] = Query(None, max_length=100, description=
 @router.post("/api/v1/cases/{case_id}/ingest", status_code=201, tags=[ANALYSIS], summary="Subir evidencia",
              responses={201: {"model": IngestReceipt, "description": "Evidencia preservada y verificada."}, **errors(404, *UPLOAD_ERRORS)})
 async def ingest_case(case_id: uuid.UUID, request: Request, file: UploadFile = File(..., description=EVIDENCE_FILE), expected_sha256: Optional[str] = Form(None, description=EXPECTED_SHA256), perito=Depends(get_current_perito), db=Depends(get_db)):
-    """Recibe una imagen o un video (`multipart/form-data`) y lo preserva: cifra y sella el original y una
+    """Recibe un video (`multipart/form-data`) y lo preserva: cifra y sella el original y una
     copia de trabajo, comprueba que ambas huellas coincidan y lo anota en la bitácora.
 
     Si se envía `expected_sha256` (la huella calculada en el cliente), la API rechaza con `409` un archivo que
@@ -197,7 +197,7 @@ async def ingest_case(case_id: uuid.UUID, request: Request, file: UploadFile = F
 @router.post("/api/v1/cases/{case_id}/analyze", tags=[ANALYSIS], summary="Analizar y esperar el resultado",
              responses={200: {"model": AnalysisResult, "description": "Análisis completado y archivado."}, **errors(400, 404, *UPLOAD_ERRORS)})
 async def analyze_case(case_id: uuid.UUID, request: Request, evidence_id: Optional[uuid.UUID] = Form(None, description=EVIDENCE_ID), file: Optional[UploadFile] = File(None, description=EVIDENCE_FILE), expected_sha256: Optional[str] = Form(None, description=EXPECTED_SHA256), perito=Depends(get_current_perito), db=Depends(get_db)):
-    """Analiza una evidencia y espera el resultado en la misma solicitud (en video puede tardar varios minutos).
+    """Analiza una evidencia y espera el resultado en la misma solicitud (puede tardar varios minutos).
     Envía `evidence_id` para una evidencia ya subida o `file` para subirla y analizarla a la vez.
     Para clientes interactivos es preferible `analyze-async`.
     """

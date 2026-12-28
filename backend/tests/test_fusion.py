@@ -18,28 +18,27 @@ def fitted(**weights):
 
 class FusionTests(unittest.TestCase):
     def test_signals_follow_each_detector_scale(self):
-        signals = video_signals({"video_generated": [2.0, 4.0], "face_forgery": [], "scene_generated": [0.5, 0.5],
-                                 "faceswap_dfdc": [0.9, 0.1, 0.9]})
-        self.assertEqual(signals["video_generated"], 3.0)
+        signals = video_signals({"face_synthesis": [2.0, 4.0], "face_forgery": [], "scene_generated": [0.5, 0.5], "otro": [9.0]})
+        self.assertEqual(signals["face_synthesis"], 3.0)
         self.assertIsNone(signals["face_forgery"])                 # sin rostro: ausente, no cero
         self.assertAlmostEqual(signals["scene_generated"], 0.0)
-        self.assertLess(signals["faceswap_dfdc"], -2)              # picos sueltos no se sostienen
         self.assertNotIn("temporal_trace", signals)
+        self.assertNotIn("otro", signals)                          # lecturas de un detector retirado
 
     def test_verdict_uses_both_thresholds(self):
-        fusion = fitted(video_generated=1.0)
-        self.assertEqual(fusion.verdict({"video_generated": 3.0})[0], "Fake")
-        label, confidence, note = fusion.verdict({"video_generated": -3.0})
+        fusion = fitted(temporal_trace=1.0)
+        self.assertEqual(fusion.verdict({"temporal_trace": 3.0})[0], "Fake")
+        label, confidence, note = fusion.verdict({"temporal_trace": -3.0})
         self.assertEqual((label, note), ("Real", None))
         self.assertGreater(confidence, 90)
-        self.assertEqual(fusion.verdict({"video_generated": 0.0}), ("Suspect", 50.0, CAVEAT_INCONCLUSIVE))
+        self.assertEqual(fusion.verdict({"temporal_trace": 0.0}), ("Suspect", 50.0, CAVEAT_INCONCLUSIVE))
 
     def test_missing_reading_is_neutral_and_disclosed(self):
-        fusion = fitted(video_generated=1.0, face_forgery=1.0)
-        self.assertEqual(fusion.probability({"video_generated": 1.0, "face_forgery": None}),
-                         fusion.probability({"video_generated": 1.0, "face_forgery": 0.0}))
-        self.assertEqual(fusion.verdict({"video_generated": -3.0, "face_forgery": None})[2], CAVEAT_NO_FACE)
-        self.assertEqual(fusion.verdict({"video_generated": None, "face_forgery": None})[0], "Suspect")
+        fusion = fitted(temporal_trace=1.0, face_forgery=1.0)
+        self.assertEqual(fusion.probability({"temporal_trace": 1.0, "face_forgery": None}),
+                         fusion.probability({"temporal_trace": 1.0, "face_forgery": 0.0}))
+        self.assertEqual(fusion.verdict({"temporal_trace": -3.0, "face_forgery": None})[2], CAVEAT_NO_FACE)
+        self.assertEqual(fusion.verdict({"temporal_trace": None, "face_forgery": None})[0], "Suspect")
 
     def test_one_anomalous_reading_cannot_give_near_certainty(self):
         fusion = fitted(face_forgery=1.0, scene_generated=1.0)
@@ -48,12 +47,14 @@ class FusionTests(unittest.TestCase):
         self.assertLess(fusion.probability({"face_forgery": 500.0, "scene_generated": -1.0}), 0.9)
 
     def test_weightless_detectors_do_not_run_and_bad_files_are_rejected(self):
-        self.assertEqual(fitted(video_generated=1.0, scene_generated=0.0).detectors, ("video_generated",))
+        self.assertEqual(fitted(temporal_trace=1.0, scene_generated=0.0).detectors, ("temporal_trace",))
         with self.assertRaises(ValueError):
             fitted(inventado=1.0)
         with self.assertRaises(ValueError):
-            fitted(video_generated=0.0)
-        self.assertIsNone(load(Path("no-existe.json")))
+            fitted(temporal_trace=0.0)
+        with self.assertRaises(FileNotFoundError):
+            load(Path("no-existe.json"))
+        self.assertEqual(len(load().detectors), 4)                 # el ajuste vigente
 
 
 class FitTests(unittest.TestCase):
@@ -66,9 +67,9 @@ class FitTests(unittest.TestCase):
         with path.open("w", encoding="utf-8") as stream:
             stream.write(json.dumps({"file": "roto.mp4", "label": "Fake", "ok": False}) + "\n")
             for i, label in enumerate(self.y):
-                readings = {"video_generated": [float(self.rng.normal(separation * label, 1))],
+                readings = {"temporal_trace": [float(self.rng.normal(separation * label, 1))],
                             "face_forgery": [] if i % 9 == 0 else [float(self.rng.normal(separation * label, 1))],
-                            "temporal_trace": [float(self.rng.normal(-inverted * label, 1))]}
+                            "scene_generated": [float(self.rng.normal(-inverted * label, 1))]}
                 stream.write(json.dumps({"file": f"{i}.mp4", "label": "Fake" if label else "Real", "ok": True,
                                          "sha256": str(i), "readings": readings}) + "\n")
         return path
@@ -82,10 +83,10 @@ class FitTests(unittest.TestCase):
             self.assertGreater(summary["fusion"]["exactitud_concluyentes"], 0.88)
             fusion = load(Path(folder) / "fusion.json")
             # La señal invertida separaría, pero con peso negativo: queda fuera.
-            self.assertEqual(fusion.detectors, ("video_generated", "face_forgery"))
+            self.assertEqual(fusion.detectors, ("face_forgery", "temporal_trace"))
             # Producción calcula lo mismo que el ajuste.
             rows = F.load_rows(path)
-            keys = ["video_generated", "face_forgery", "temporal_trace"]
+            keys = ["temporal_trace", "face_forgery", "scene_generated"]
             X = F.matrix(rows, keys)
             expected = F.Model(X, self.y).predict(X)
             for row, p in zip(rows, expected):
@@ -137,8 +138,8 @@ class FitTests(unittest.TestCase):
 
     def test_readings_beyond_production_are_not_used(self):
         self.assertEqual(len(F.as_production({"face_forgery": [0.0] * 16})["face_forgery"]), 12)
-        self.assertEqual(F.as_production({"scene_generated": [1, 2, 3, 4], "temporal_trace": [5]}),
-                         {"scene_generated": [1, 3, 4], "temporal_trace": [5]})
+        self.assertEqual(F.as_production({"scene_generated": [1, 2, 3, 4], "scene_generated": [5]}),
+                         {"scene_generated": [1, 3, 4], "scene_generated": [5]})
 
     def test_too_few_videos_is_an_explicit_error(self):
         self.y = np.r_[np.zeros(3, int), np.ones(3, int)]

@@ -46,7 +46,7 @@ jobs:
       # Las pruebas no cargan los modelos: se omiten PyTorch y compañía (~2 GB).
       - name: Instalar dependencias
         run: |
-          grep -vE '^(torch|torchvision|efficientnet-pytorch|timm|transformers|peft|opencv-python-headless)$' \
+          grep -vE '^(torch|torchvision|timm|transformers|safetensors|opencv-python-headless)(==.*)?$' \
             requirements.txt > "$RUNNER_TEMP/requirements-ci.txt"
           # numpy llega con PyTorch y OpenCV; aquí, sin ellos, hay que pedirlo.
           pip install -r "$RUNNER_TEMP/requirements-ci.txt" numpy
@@ -125,14 +125,8 @@ jobs:
             --exclude='storage_evidence/' \
             --exclude='logs/' \
             --exclude='.runtime-tmp/' \
-            --exclude='calibracion/' \
             --exclude='Catologo de videos/' \
-            --exclude='models/Detector_De_Face_Swap.pth' \
-            --exclude='models/Detector_De_Difusion_Facial/model.safetensors' \
-            --exclude='models/Sonda_De_Escena_Generada/weights.pth' \
-            --exclude='models/Detector_De_Video_Generado.pth' \
-            --exclude='models/Detector_De_Rostro_Manipulado.safetensors' \
-            --exclude='models/Detector_De_Rostro_Sintetico.safetensors' \
+            --exclude='*.safetensors' \
             --exclude='models/Detector_Temporal/' \
             --exclude='resultados_eval*/' \
             backend/ "oracle:$APP_DIR/"

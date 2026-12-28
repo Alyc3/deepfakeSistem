@@ -1,133 +1,33 @@
-"""Descarga y prepara los pesos grandes que no se versionan en git.
+"""Descarga y prepara los pesos de los cuatro detectores, que no se versionan en git.
 
-GitHub limita los archivos a 100 MB, así que los tres pesos de terceros
-(re-descargables de sus fuentes oficiales) quedan fuera del repositorio y
-este script los reconstruye con exactamente las mismas transformaciones que
-se aplicaron al incorporarlos (ver backend/models/README.md, sección
-"Enlaces De Origen").
+GitHub limita los archivos a 100 MB. Este script los reconstruye desde sus fuentes
+oficiales, siempre en la misma revisión (ver backend/models/README.md). Uso, desde
+backend/ y con el entorno virtual activado:
 
-Uso, desde backend/ y con el venv activado:
-
-    python scripts/fetch_models.py
+    python scripts/fetch_models.py                       # los cuatro (~8 GB)
+    python scripts/fetch_models.py scene_generated       # solo uno
 
 Es idempotente: lo que ya existe no se vuelve a descargar.
 
-Los detectores de la fusión calibrada (app/fusion.py) se descargan solo si
-models/fusion.json los usa, o todos con:
-
-    python scripts/fetch_models.py --evaluacion
-
-El detector de rostro sintético (TwinD) es opcional: hay que aceptar antes sus
-condiciones, con cuenta, en https://huggingface.co/yermandy/TwinD y ejecutar
-`hf auth login` (o definir HF_TOKEN). Los demás no piden cuenta.
+El detector de rostro sintético (TwinD) pide cuenta: acepta antes sus condiciones en
+https://huggingface.co/yermandy/TwinD y ejecuta `hf auth login` (o define HF_TOKEN; en
+la VM, el archivo .secrets/hf_token). Los demás no la necesitan.
 """
 
 import argparse
-import hashlib
 import json
 import shutil
 import sys
-import urllib.request
 from pathlib import Path
 
 MODELS = Path(__file__).resolve().parent.parent / "models"
-
-FACESWAP_URL = (
-    "https://github.com/selimsef/dfdc_deepfake_challenge/releases/download/0.0.1/"
-    "final_888_DeepFakeClassifier_tf_efficientnet_b7_ns_0_40"
-)
-
-
-def fetch_faceswap():
-    """Detector De Face Swap: checkpoint del ganador de DFDC → solo-tensores."""
-    target = MODELS / "Detector_De_Face_Swap.pth"
-    if target.exists():
-        print(f"✓ {target.name} ya existe")
-        return
-
-    import torch
-
-    tmp = target.with_suffix(".download")
-    print(f"Descargando {target.name} (~267 MB)…")
-    urllib.request.urlretrieve(FACESWAP_URL, tmp)
-
-    # El checkpoint de 2020 trae metadatos numpy que el modo seguro de
-    # torch.load rechaza; se confía en la fuente (release oficial, MIT) solo
-    # para esta conversión única y se guarda un archivo de solo-tensores.
-    ckpt = torch.load(tmp, map_location="cpu", weights_only=False)
-    state = {k.removeprefix("module."): v for k, v in ckpt["state_dict"].items()}
-    assert all(isinstance(v, torch.Tensor) for v in state.values())
-    torch.save(state, target)
-    tmp.unlink()
-    print(f"✓ {target.name} convertido a solo-tensores")
-
-
-def fetch_diffusion():
-    """Detector De Difusión Facial: safetensors desde Hugging Face."""
-    target = MODELS / "Detector_De_Difusion_Facial" / "model.safetensors"
-    if target.exists():
-        print(f"✓ {target.name} ya existe")
-        return
-
-    from huggingface_hub import hf_hub_download
-
-    print("Descargando Detector De Difusión Facial (~355 MB)…")
-    hf_hub_download(
-        "prithivMLmods/deepfake-detector-model-v1",
-        "model.safetensors",
-        local_dir=target.parent,
-    )
-    print(f"✓ {target.name} descargado")
-
-
-def fetch_scene():
-    """Sonda De Escena Generada: checkpoint de Bombek1 → solo-tensores."""
-    target = MODELS / "Sonda_De_Escena_Generada" / "weights.pth"
-    if target.exists():
-        print(f"✓ {target.name} ya existe")
-        return
-
-    import torch
-    from huggingface_hub import hf_hub_download
-
-    print("Descargando Sonda De Escena Generada (~2.1 GB)…")
-    src = hf_hub_download(
-        "Bombek1/ai-image-detector-siglip-dinov2", "pytorch_model.pt"
-    )
-    ckpt = torch.load(src, map_location="cpu", weights_only=False)
-    state = ckpt["model_state_dict"]
-    assert all(isinstance(v, torch.Tensor) for v in state.values())
-    torch.save(state, target)
-    print(f"✓ {target.name} convertido a solo-tensores")
-
-
-WAVEREP_URL = "https://www.grip.unina.it/download/prog/WaveRep_SynthVideoDet/weights_dinov2_G4.ckpt"
-WAVEREP_SHA256 = "50d639049d928986ba7d69861a4fe4f3e7afbba1843e3e089cdf6b4748f53d5b"
-
-
-def fetch_video_generated():
-    """Detector De Video Generado: WaveRep, del servidor de GRIP-UNINA."""
-    target = MODELS / "Detector_De_Video_Generado.pth"
-    if target.exists():
-        print(f"✓ {target.name} ya existe")
-        return
-
-    tmp = target.with_suffix(".download")
-    print(f"Descargando {target.name} (~346 MB)…")
-    urllib.request.urlretrieve(WAVEREP_URL, tmp)
-    digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
-    if digest != WAVEREP_SHA256:
-        tmp.unlink()
-        raise RuntimeError(f"{target.name}: la huella no coincide con la del archivo auditado ({digest})")
-    tmp.replace(target)
-    print(f"✓ {target.name} descargado y verificado")
-
 
 # Revisiones auditadas: si los autores cambian sus pesos, aquí no cambia nada.
 REVISIONS = {
     "yermandy/GenD_PE_L": "4fd5a38cf071af2640d314110826ed5cd25cab88",
     "yermandy/TwinD": "e9557c68533b6ec2388973e7f5eba456536892bb",
     "Jack97/CaDet": "e6a58309380b2fa2a3572a535fd63202157a1210",
+    "Bombek1/ai-image-detector-siglip-dinov2": "6455cf791436ee914c9556ab71578cce9761fef7",
     "timm/vit_large_patch16_dinov3.lvd1689m": "30c1109559f65dea34316b0d4842d35c5771fe11",
 }
 
@@ -150,6 +50,52 @@ def fetch_face(repo: str, name: str, target_name: str):
     shutil.copyfile(hub_file(repo, name), tmp)
     tmp.replace(target)
     print(f"✓ {target.name} descargado")
+
+
+def merge_scene(state: dict, scale: float) -> dict:
+    """SigLIP2 y DINOv2 con sus LoRA → pesos corrientes de scene_model.SceneDetector, en fp32."""
+    merged, pending = {}, {k for k in state if ".lora_" in k}
+    for name, tensor in state.items():
+        if ".lora_" in name:
+            continue
+        weight = tensor.float()
+        for base, adapter in ((".base_layer.weight", ".lora_{}.default.weight"), (".original.weight", ".lora_{}.weight")):
+            if name.endswith(base):
+                down, up = (name.removesuffix(base) + adapter.format(side) for side in "AB")
+                weight = weight + (state[up].float() @ state[down].float()) * scale
+                pending -= {down, up}
+        name = name.replace(".base_layer.", ".").replace(".original.", ".")
+        merged[name.replace("siglip.base_model.model.vision_model.", "siglip.").replace("classifier.head.", "head.")] = weight
+    if pending:
+        raise RuntimeError(f"Adaptadores de la sonda de escena sin aplicar: {sorted(pending)[:3]}")
+    return merged
+
+
+def fetch_scene():
+    """Sonda De Escena Generada: checkpoint del autor → dos ViT corrientes en fp32."""
+    folder = MODELS / "Sonda_De_Escena_Generada"
+    target = folder / "model.safetensors"
+    if target.exists():
+        print(f"✓ {folder.name} ya existe")
+        return
+
+    import torch
+    from safetensors.torch import save_file
+
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    previous = folder / "weights.pth"    # descargado por versiones anteriores de este script
+    if previous.exists():
+        state = torch.load(previous, map_location="cpu", mmap=True, weights_only=True)
+    else:
+        print("Descargando Sonda De Escena Generada (~2.1 GB)…")
+        # El original trae metadatos que el modo seguro rechaza: se confía en la revisión
+        # auditada solo para esta conversión, y se guarda un archivo de solo-tensores.
+        source = hub_file("Bombek1/ai-image-detector-siglip-dinov2", "pytorch_model.pt")
+        state = torch.load(source, map_location="cpu", mmap=True, weights_only=False)["model_state_dict"]
+    tmp = target.with_suffix(".download")
+    save_file({k: v.contiguous() for k, v in merge_scene(state, config["lora_alpha"] / config["lora_rank"]).items()}, tmp)
+    tmp.replace(target)
+    print(f"✓ {folder.name} listo" + (f" ({previous.name} ya no hace falta)" if previous.exists() else ""))
 
 
 def merge_artifact(base: dict, adapter: dict) -> dict:
@@ -219,46 +165,30 @@ def fetch_temporal():
     print(f"✓ {folder.name} listo")
 
 
-FUSION_FETCHERS = {
-    "video_generated": fetch_video_generated,
+FETCHERS = {
     "face_forgery": lambda: fetch_face("yermandy/GenD_PE_L", "model.safetensors", "Detector_De_Rostro_Manipulado.safetensors"),
     "face_synthesis": lambda: fetch_face("yermandy/TwinD", "TwinD.safetensors", "Detector_De_Rostro_Sintetico.safetensors"),
     "temporal_trace": fetch_temporal,
+    "scene_generated": fetch_scene,
 }
-
-
-def fused_detectors() -> set[str]:
-    """Detectores con peso en el ajuste vigente (vacío si aún no se ha calibrado)."""
-    path = MODELS / "fusion.json"
-    if not path.is_file():
-        return set()
-    return {k for k, v in json.loads(path.read_text(encoding="utf-8"))["detectors"].items() if v["weight"] > 0}
 
 
 if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description="Descarga los pesos de los modelos.")
-    parser.add_argument("--evaluacion", action="store_true", help="incluye todos los detectores candidatos a la fusión")
-    evaluating = parser.parse_args().evaluacion
+    parser = argparse.ArgumentParser(description="Descarga los pesos de los detectores.")
+    parser.add_argument("detectores", nargs="*", help=f"por defecto, todos: {', '.join(FETCHERS)}")
+    chosen = parser.parse_args().detectores or list(FETCHERS)
+    if set(chosen) - set(FETCHERS):
+        parser.error(f"detectores desconocidos: {', '.join(sorted(set(chosen) - set(FETCHERS)))}")
     if not MODELS.is_dir():
         sys.exit(f"No existe {MODELS}; ejecuta desde el repositorio clonado.")
-    fetch_faceswap()
-    fetch_diffusion()
-    fetch_scene()
-    required = fused_detectors()
-    for key, fetch in FUSION_FETCHERS.items():
-        if key not in required and not evaluating:
-            continue
+    for key in chosen:
         try:
-            fetch()
-        except Exception as error:
-            # Solo el de acceso con cuenta puede faltar, y solo mientras el ajuste no lo use.
-            if key != "face_synthesis" or key in required:
-                if key == "face_synthesis":
-                    print("✗ models/fusion.json usa el Detector De Rostro Sintético (TwinD), que pide cuenta: acepta sus condiciones en\n"
-                          "  https://huggingface.co/yermandy/TwinD y define HF_TOKEN (en la VM, el archivo .secrets/hf_token).")
-                raise
-            print(f"⚠ Detector De Rostro Sintético omitido (es opcional): {type(error).__name__}: {str(error)[:300]}\n"
-                  "  Para incluirlo, acepta las condiciones de TwinD y ejecuta `hf auth login` (ver la cabecera de este script).")
-    print("\nTodos los modelos listos.")
+            FETCHERS[key]()
+        except Exception:
+            if key == "face_synthesis":
+                print("✗ El detector de rostro sintético (TwinD) pide cuenta: acepta sus condiciones en\n"
+                      "  https://huggingface.co/yermandy/TwinD y define HF_TOKEN (en la VM, el archivo .secrets/hf_token).")
+            raise
+    print("\nPesos listos: " + ", ".join(chosen))

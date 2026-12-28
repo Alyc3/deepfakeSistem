@@ -24,7 +24,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torch import nn
 
-from app.detector_runtime import MODELS, logger, pick_device, release_memory
+from app.detector_runtime import MODELS, load_mapped, logger, pick_device
 
 FOLDER = MODELS / "Detector_Temporal"
 FILES = tuple(FOLDER / name for name in ("artifact.safetensors", "semantic.safetensors", "calibration.json"))
@@ -74,17 +74,13 @@ class SemanticPath(nn.Module):
 
 
 @lru_cache(maxsize=1)
-def _load():
+def load():
     from safetensors.torch import load_file
 
     device = pick_device(4.0)
-    models = []
-    for kind, path in ((ArtifactPath, FILES[0]), (SemanticPath, FILES[1])):
-        model = kind()
-        # Con el archivo ya en fp32, los pesos se usan mapeados desde el disco, sin copiarlos.
-        model.load_state_dict({k: v.float() for k, v in load_file(path).items()}, assign=True)
-        models.append(model.to(device).eval())
-    release_memory()
+    # .float() no copia nada si el archivo ya está en fp32, como lo deja fetch_models.py.
+    models = [load_mapped(kind, {k: v.float() for k, v in load_file(path).items()}, device)
+              for kind, path in ((ArtifactPath, FILES[0]), (SemanticPath, FILES[1]))]
     logger.info("Detector temporal (CaDet) cargado en %s", device)
     return *models, json.loads(FILES[2].read_text(encoding="utf-8")), device
 
@@ -117,7 +113,7 @@ def _tensor(frames: np.ndarray) -> torch.Tensor:
 @torch.inference_mode()
 def score(frames: list[Image.Image]) -> float:
     """Puntuación del clip, en desviaciones típicas sobre los videos auténticos de los autores."""
-    artifact, semantic, calibration, device = _load()
+    artifact, semantic, calibration, device = load()
     clip = clip_frames(frames)
     heads, fusion = calibration["heads"], calibration["fusion"]
     a, b = artifact(_tensor(clip[:, 16:240, 16:240]).to(device))

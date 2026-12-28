@@ -32,20 +32,21 @@ RUN pip install --user --index-url https://download.pytorch.org/whl/cpu torch to
 COPY --chown=user requirements.txt .
 RUN pip install --user -r requirements.txt
 
-# Pesos de terceros desde sus fuentes oficiales (scripts/fetch_models.py).
-# Va ANTES de copiar el código: así un cambio en app/ no invalida esta capa
-# ni vuelve a descargar 7.5 GB. Se borra la caché de descargas en la misma
-# capa: el checkpoint original de la sonda (~2.1 GB) solo sirve para convertir.
-COPY --chown=user models ./models
+# Pesos de los detectores desde sus fuentes oficiales (scripts/fetch_models.py), una capa
+# por detector. Van ANTES de copiar el código y sin models/fusion.json: ni un cambio en
+# app/ ni una recalibración vuelven a descargar los 8 GB. La caché de descargas se borra
+# en la misma capa.
+COPY --chown=user models/Sonda_De_Escena_Generada ./models/Sonda_De_Escena_Generada
 COPY --chown=user scripts/fetch_models.py ./scripts/fetch_models.py
+RUN python scripts/fetch_models.py scene_generated && rm -rf /home/user/.cache/huggingface
+RUN python scripts/fetch_models.py temporal_trace && rm -rf /home/user/.cache/huggingface
+RUN python scripts/fetch_models.py face_forgery && rm -rf /home/user/.cache/huggingface
 # TwinD pide cuenta de Hugging Face: el token llega como secreto del build y no queda en la imagen.
 RUN --mount=type=secret,id=hf_token,uid=1000 \
-    HF_TOKEN="$(cat /run/secrets/hf_token 2>/dev/null || true)" python scripts/fetch_models.py \
- && rm -rf /home/user/.cache/huggingface \
- && find models -name ".cache" -type d -prune -exec rm -rf {} +
+    HF_TOKEN="$(cat /run/secrets/hf_token 2>/dev/null || true)" python scripts/fetch_models.py face_synthesis \
+ && rm -rf /home/user/.cache/huggingface
 
-# Resto del código (los pesos ya descargados no se pisan: el contexto de
-# build no los incluye, ver .dockerignore).
+# Resto del código (el contexto de build no incluye pesos: ver .dockerignore).
 COPY --chown=user . .
 
 RUN sed -i 's/\r$//' docker/start.sh && chmod +x docker/start.sh

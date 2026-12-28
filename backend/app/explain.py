@@ -1,59 +1,36 @@
-"""Mapa de calor explicativo: EigenCAM fusionado de todos los peritos.
+"""Mapa de calor explicativo: dónde miró cada detector y con cuánta fuerza.
 
-El perito necesita respaldar el dictamen: ver *dónde* miró cada detector y
-con cuánta fuerza. Cada modelo aporta su mapa de atención (EigenCAM: primer
-componente principal de las activaciones de su última capa convolucional o
-de sus tokens de parche — sin gradientes ni dependencias externas), y los
-mapas se fusionan por MÁXIMO ponderado por la señal de cada detector en ese
-fotograma:
+Cada detector aporta su mapa de atención (EigenCAM: primer componente principal de sus
+últimos tokens de parche, sin gradientes ni dependencias externas), ya situado sobre el
+fotograma completo (video_analysis). Los mapas se fusionan por MÁXIMO ponderado por la
+señal de cada detector en ese fotograma:
 
     fusionado(x) = maxᵢ( wᵢ · camᵢ(x) )
 
-de modo que cada punto muestra la evidencia del detector más fuerte en él,
-sin que un promedio la diluya. El valor resultante es probabilidad absoluta
-y es lo que colorea la escala de riesgo (verde → amarillo → naranja → rojo):
-un material auténtico produce zonas verdes y uno manipulado, núcleos rojos.
-Los mapas de los tres peritos faciales se reubican en la caja del rostro
-dentro del fotograma completo; el de la sonda de escena (cuando corrió y su
-lectura fue decisiva) cubre el encuadre entero.
+de modo que cada punto muestra la evidencia del detector más fuerte en él, sin que un
+promedio la diluya. El valor resultante es lo que colorea la escala de riesgo (verde →
+amarillo → naranja → rojo): un material auténtico produce zonas verdes y uno manipulado,
+núcleos rojos.
 
-En video se produce **un mapa por cada fotograma analizado**, no solo del más
-incriminatorio: el perito recorre los 24 y ve cómo evoluciona la atención de
-los detectores a lo largo del video. Para que eso no cueste una segunda
-pasada de inferencia, las activaciones se capturan al vuelo durante el
-análisis (ver FacialCapture).
+Se produce un mapa por cada fotograma que leyó el detector guía, con las activaciones
+guardadas durante el análisis: no hay una segunda pasada de inferencia.
 
 Un fallo en cualquier punto de este módulo degrada a "sin mapa": jamás debe
 afectar al veredicto.
 """
 
 import base64
-import logging
-import math
 
 import cv2
 import numpy as np
 import torch
 from PIL import Image
 
-logger = logging.getLogger("certiface.explain")
-
-# Los detectores se importan dentro de cada función: hacerlo aquí cargaría todos sus
-# pesos aunque el dictamen no los use.
-
 MAX_SIDE = 720          # lado mayor del mapa destacado
 JPEG_QUALITY = 82
-# Los mapas de la tira (uno por fotograma) van algo más pequeños: 24 imágenes
-# viajan en la misma respuesta y el detalle sigue siendo suficiente para
-# recorrerlos y compararlos.
+# Los de la tira van algo más pequeños: viajan todos en la misma respuesta.
 FRAME_MAX_SIDE = 640
 FRAME_JPEG_QUALITY = 80
-
-# El CAM de la sonda de escena solo entra al mapa cuando su lectura fue
-# relevante para el veredicto (confirmó o levantó sospecha, ≥ 0.5). Una
-# lectura que la decisión descartó como ruido no debe pintar el encuadre:
-# el mapa explica lo que decidió, no lo que se descartó.
-SCENE_CAM_MIN_WEIGHT = 0.5
 
 # Presentación: la evidencia va en escala de grises y el color queda
 # reservado en exclusiva para la señal. El color codifica la INTENSIDAD
@@ -103,7 +80,7 @@ def _risk_lut() -> np.ndarray:
 _RISK_LUT = _risk_lut()
 
 
-def _eigencam(activations: torch.Tensor):
+def eigencam(activations: torch.Tensor):
     """Primer componente principal de las activaciones → mapa [H, W] en 0-1.
 
     EigenCAM no usa gradientes: proyecta las activaciones [C, H, W] sobre su
@@ -119,11 +96,8 @@ def _eigencam(activations: torch.Tensor):
     flat -= flat.mean(axis=0, keepdims=True)
     # La proyección sobre la primera dirección principal es U[:, 0]·S[0]: el vector
     # propio dominante de la matriz de Gram [H·W, H·W] la da sin la SVD completa.
-    # Mucho más barato cuando C ≫ H·W (B7: 2560 canales y 144 posiciones).
-    try:
-        eigenvalues, eigenvectors = np.linalg.eigh(flat @ flat.T)
-    except np.linalg.LinAlgError:
-        return None
+    # Mucho más barato cuando hay más canales que posiciones.
+    eigenvalues, eigenvectors = np.linalg.eigh(flat @ flat.T)
 
     proj = eigenvectors[:, -1] * np.sqrt(max(eigenvalues[-1], 0.0))   # [H·W]
     if abs(proj.min()) > abs(proj.max()):
@@ -133,189 +107,6 @@ def _eigencam(activations: torch.Tensor):
     if peak < 1e-8:
         return np.zeros((height, width), dtype=np.float32)
     return (proj / peak).reshape(height, width).astype(np.float32)
-
-
-def _normalized(cam):
-    """Renormaliza un mapa a 0-1 (tras recortes el máximo puede haber caído)."""
-    if cam is None:
-        return None
-    peak = cam.max()
-    if peak < 1e-8:
-        return np.zeros_like(cam, dtype=np.float32)
-    return (cam / peak).astype(np.float32)
-
-
-def _gan_cam(face: Image.Image):
-    """Detector De Síntesis GAN (B0): extract_features → [1280, 7, 7]."""
-    # Import perezoso: app.model importa este módulo, y en tiempo de llamada
-    # ya está completamente cargado — así se evita el ciclo de imports.
-    from app import model as gan_module
-
-    tensor = gan_module.transform(face).unsqueeze(0).to(gan_module.device)
-    with torch.no_grad():
-        feats = gan_module.model.extract_features(tensor)
-    return _eigencam(feats[0])
-
-
-def _undo_letterbox(cam, face_size):
-    """Recorta el CAM del B7 a la región válida de su entrada con letterbox.
-
-    La entrada del B7 lleva resize isotrópico + relleno negro centrado; el
-    CAM se recorta con las mismas fórmulas de _to_tensor y se renormaliza,
-    para que el mapa corresponda al rostro y no al relleno.
-    """
-    if cam is None:
-        return None
-    from app import faceswap_model
-
-    size = faceswap_model.INPUT_SIZE
-    w, h = face_size
-    scale = size / max(w, h)
-    rw, rh = max(int(w * scale), 1), max(int(h * scale), 1)
-    ox, oy = (size - rw) // 2, (size - rh) // 2
-
-    cam_full = cv2.resize(cam, (size, size), interpolation=cv2.INTER_LINEAR)
-    return _normalized(cam_full[oy:oy + rh, ox:ox + rw])
-
-
-def _faceswap_cam(face: Image.Image):
-    """Detector De Face Swap (B7): hook en encoder.bn2 → [2560, 12, 12]."""
-    from app import faceswap_model
-
-    captured = {}
-    handle = faceswap_model.model.encoder.bn2.register_forward_hook(
-        lambda _m, _i, output: captured.update(a=output)
-    )
-    try:
-        with torch.no_grad():
-            faceswap_model.model(faceswap_model._to_tensor(face))
-    finally:
-        handle.remove()
-
-    if "a" not in captured:
-        return None
-    return _undo_letterbox(_eigencam(captured["a"][0]), face.size)
-
-
-def _tokens_to_grid(tokens: torch.Tensor):
-    """[N, hidden] de un ViT sin CLS → activaciones [hidden, g, g] o None."""
-    n = tokens.shape[0]
-    g = int(math.isqrt(n))
-    if g * g != n:
-        logger.warning("Rejilla de parches no cuadrada (%d tokens); se omite el CAM.", n)
-        return None
-    return tokens.reshape(g, g, -1).permute(2, 0, 1)
-
-
-def _diffusion_cam(face: Image.Image):
-    """Detector De Difusión Facial (SigLIP): tokens 14×14 vía post_layernorm."""
-    from app import diffusion_model
-
-    captured = {}
-    handle = diffusion_model.model.vision_model.post_layernorm.register_forward_hook(
-        lambda _m, _i, output: captured.update(a=output)
-    )
-    try:
-        inputs = diffusion_model._processor(images=face, return_tensors="pt").to(
-            diffusion_model.device
-        )
-        with torch.no_grad():
-            diffusion_model.model(**inputs)
-    finally:
-        handle.remove()
-
-    if "a" not in captured:
-        return None
-    grid = _tokens_to_grid(captured["a"][0])
-    return _eigencam(grid) if grid is not None else None
-
-
-class FacialCapture:
-    """Recoge los CAM de los tres peritos faciales durante la inferencia.
-
-    Calcular el mapa de los 24 fotogramas re-ejecutando los modelos costaría
-    una segunda pasada completa por video. En su lugar se enganchan las capas
-    de interés una sola vez y, tras puntuar cada fotograma, se congela su
-    EigenCAM — una rejilla diminuta (7×7, 12×12 o 14×14). El coste añadido es
-    la SVD de cada fotograma, del orden de milisegundos.
-
-    Cualquier fallo aquí degrada a "sin mapa para ese detector": nunca puede
-    afectar al veredicto.
-    """
-
-    def __init__(self):
-        self._activations = {}
-        self._handles = []
-
-    def _remember(self, key):
-        def hook(_module, _inputs, output):
-            self._activations[key] = output
-        return hook
-
-    def __enter__(self):
-        from app import diffusion_model, faceswap_model
-        from app import model as gan_module
-
-        anchors = (
-            ("synthesis_gan", getattr(gan_module.model, "_bn1", None)),
-            ("faceswap_dfdc", faceswap_model.model.encoder.bn2),
-            ("diffusion_modern", diffusion_model.model.vision_model.post_layernorm),
-        )
-        for key, module in anchors:
-            if module is None:
-                continue
-            try:
-                self._handles.append(module.register_forward_hook(self._remember(key)))
-            except Exception:
-                logger.exception("No se pudo enganchar %s; su mapa se omitirá.", key)
-        return self
-
-    def __exit__(self, *_exc):
-        for handle in self._handles:
-            handle.remove()
-        self._handles = []
-        self._activations = {}
-        return False
-
-    def snapshot(self, face_size):
-        """CAM del último fotograma puntuado, en el espacio del recorte facial."""
-        activations = self._activations
-        self._activations = {}
-        cams = {}
-        try:
-            head = activations.get("synthesis_gan")
-            if head is not None:
-                # extract_features aplica swish tras _bn1: se replica para que
-                # el CAM salga del mismo tensor que alimenta al clasificador.
-                a = head[0]
-                cams["synthesis_gan"] = _eigencam(a * torch.sigmoid(a))
-
-            swap = activations.get("faceswap_dfdc")
-            if swap is not None:
-                cams["faceswap_dfdc"] = _undo_letterbox(_eigencam(swap[0]), face_size)
-
-            diff = activations.get("diffusion_modern")
-            if diff is not None:
-                grid = _tokens_to_grid(diff[0])
-                if grid is not None:
-                    cams["diffusion_modern"] = _eigencam(grid)
-        except Exception:
-            logger.exception("Fallo al congelar los CAM del fotograma; se omiten.")
-            return {}
-        return {key: cam for key, cam in cams.items() if cam is not None}
-
-
-def capture_facial_cams():
-    """Contexto que captura los CAM faciales de cada fotograma puntuado."""
-    return FacialCapture()
-
-
-def _scene_cam(tokens):
-    """Sonda De Escena Generada: CAM desde los tokens de su torre SigLIP (scene_model.score)."""
-    if tokens is None:
-        return None
-    grid = _tokens_to_grid(tokens[0])
-    return _eigencam(grid) if grid is not None else None
 
 
 def _attention_zones(fused: np.ndarray, width: int, height: int):
@@ -356,89 +147,18 @@ def _attention_zones(fused: np.ndarray, width: int, height: int):
     return smooth.astype(np.float32), presence
 
 
-# Extractores faciales en el orden de las claves del contrato de la API.
-_FACIAL_EXTRACTORS = {
-    "synthesis_gan": _gan_cam,
-    "faceswap_dfdc": _faceswap_cam,
-    "diffusion_modern": _diffusion_cam,
-}
+def build_explanation(frame: Image.Image, bbox, cams: dict, weights: dict, second=None,
+                      max_side=MAX_SIDE, quality=JPEG_QUALITY):
+    """Mapa de calor fusionado sobre el fotograma completo (campo `explanation`), o None.
 
-
-def build_explanation(
-    frame: Image.Image,
-    bbox,
-    weights: dict,
-    second=None,
-    facial_cams=None,
-    with_scene=True,
-    max_side=MAX_SIDE,
-    quality=JPEG_QUALITY,
-    scene_tokens=None,
-    frame_cams=None,
-):
-    """Construye el mapa de calor fusionado sobre el fotograma completo.
-
-    frame: fotograma (o imagen) original. bbox: caja facial (x0, y0, x1, y1)
-    en píxeles del fotograma. weights: señal por detector (claves del campo
-    "models" de la respuesta). facial_cams: rejillas ya capturadas durante la
-    inferencia (ver FacialCapture); si no se pasan, se recalculan con una
-    pasada extra por cada modelo. scene_tokens: tokens que la sonda de escena
-    ya produjo sobre este mismo encuadre (scene_model.score); sin ellos, la
-    sonda se ejecuta otra vez solo para el mapa. frame_cams: mapas ya situados
-    sobre el encuadre completo ({clave: [alto, ancho]}). Devuelve el dict del campo "explanation" o
-    None si ningún mapa pudo calcularse.
+    bbox: caja facial (x0, y0, x1, y1) en píxeles del fotograma. cams: mapa 0-1 de cada
+    detector sobre el encuadre completo ({clave: [alto, ancho]}). weights: señal de esos
+    mismos detectores.
     """
-    if frame.mode != "RGB":
-        frame = frame.convert("RGB")
-    width, height = frame.size
-    x0, y0, x1, y1 = (int(v) for v in bbox)
-    face = frame.crop((x0, y0, x1, y1))
-
-    cams = {}
-    for key, extractor in _FACIAL_EXTRACTORS.items():
-        if key not in weights:
-            continue
-        if facial_cams is not None:
-            cam = facial_cams.get(key)
-        else:
-            try:
-                cam = extractor(face)
-            except Exception:
-                logger.exception("Fallo el CAM del detector %s; se omite.", key)
-                cam = None
-        if cam is None:
-            continue
-        canvas = np.zeros((height, width), dtype=np.float32)
-        canvas[y0:y1, x0:x1] = cv2.resize(
-            cam, (x1 - x0, y1 - y0), interpolation=cv2.INTER_CUBIC
-        )
-        cams[key] = canvas
-
-    cams.update({k: cam for k, cam in (frame_cams or {}).items() if k in weights})
-
-    scene_weight = weights.get("scene_generated") if with_scene else None
-    if scene_weight is not None and scene_weight >= SCENE_CAM_MIN_WEIGHT:
-        try:
-            if scene_tokens is None:
-                from app import scene_model
-
-                scene_tokens = scene_model.score(frame)[1]
-            cam = _scene_cam(scene_tokens)
-        except Exception:
-            logger.exception("Fallo el CAM de la sonda de escena; se omite.")
-            cam = None
-        if cam is not None:
-            scene_canvas = cv2.resize(
-                cam, (width, height), interpolation=cv2.INTER_CUBIC
-            )
-            # El CAM de la sonda tiende al moteado en fondos texturados; un
-            # difuminado agresivo lo lava a una veladura difusa (su pico cae
-            # y no se renormaliza: el ruido pierde intensidad por diseño).
-            k = max(int(max(width, height) * 0.07) | 1, 9)
-            cams["scene_generated"] = cv2.GaussianBlur(scene_canvas, (k, k), 0)
-
     if not cams:
         return None
+    width, height = frame.size
+    x0, y0, x1, y1 = (int(v) for v in bbox)
 
     # Fusión por MÁXIMO ponderado por píxel: cada punto muestra la evidencia
     # del detector más fuerte en ese punto (wᵢ · camᵢ), sin que el promedio

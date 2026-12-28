@@ -8,7 +8,7 @@ from typing import Any
 from app.schemas import ErrorResponse, ValidationErrorResponse
 
 API_DESCRIPTION = """
-API del motor forense de **CertiFace**: recibe imágenes y videos, los preserva
+API del motor forense de **CertiFace**: recibe videos, los preserva
 con cadena de custodia (ISO/IEC 27037), detecta manipulaciones con cuatro
 modelos de visión y emite un dictamen pericial firmado en PDF.
 
@@ -45,7 +45,7 @@ Los permisos dependen del rol (`ROLE_PERMISSIONS`):
 | `prediction` | `verdict_forensic` | Significado |
 |---|---|---|
 | `Fake` | `MANIPULADO` | Hay evidencia suficiente de manipulación |
-| `Real` | `SIN_MANIPULACION` | Ningún detector decisivo encontró indicios |
+| `Real` | `SIN_MANIPULACION` | Los detectores, en conjunto, no encontraron indicios |
 | `Suspect` | `ANTECEDENTES` | Señales ambiguas: requiere revisión humana (ver `caveat`) |
 
 ## Errores
@@ -56,7 +56,7 @@ listo para mostrarse al usuario. Los errores de validación (`422`) añaden
 
 ## Límites
 
-- Formatos admitidos: JPEG, PNG, WebP, BMP, GIF, MP4, MOV, AVI, MKV y WebM.
+- Formatos admitidos: video MP4, MOV, AVI, MKV y WebM. No se analizan fotografías.
 - Tamaño máximo por evidencia: `FORENSIC_MAX_UPLOAD_BYTES` (10 MB por defecto).
 """
 
@@ -71,7 +71,7 @@ TAGS: list[dict[str, Any]] = [
     {"name": "Expedientes",
      "description": "Casos forenses del perito autenticado. Cada perito solo ve sus propios expedientes."},
     {"name": "Evidencias y análisis",
-     "description": "Ingesta con cadena de custodia y análisis de imágenes o videos con los modelos de detección."},
+     "description": "Ingesta con cadena de custodia y análisis de videos con los modelos de detección."},
     {"name": "Trabajos de análisis",
      "description": "Seguimiento de los análisis asíncronos: estado, progreso por etapas y resultado."},
     {"name": "Archivo forense",

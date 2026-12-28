@@ -91,7 +91,7 @@ class ForensicRouteTests(TestCase):
         self.db.query.return_value.filter.return_value.first.return_value = None
         with patch("app.forensic_routes.get_storage") as storage:
             for endpoint in ["ingest", "analyze"]:
-                result = self.client.post(f"/api/v1/cases/{self.case_id}/{endpoint}", files={"file": ("test.jpg", b"test", "image/jpeg")})
+                result = self.client.post(f"/api/v1/cases/{self.case_id}/{endpoint}", files={"file": ("test.mp4", b"test", "video/mp4")})
                 self.assertEqual(result.status_code, 404)
             storage.assert_not_called()
 
@@ -105,7 +105,7 @@ class ForensicRouteTests(TestCase):
     def test_guests_cannot_ingest_download_or_use_legacy_predict(self):
         self.user["role"]["name"] = "INVITADO"
         with patch("app.forensic_routes.get_storage") as storage:
-            self.assertEqual(self.client.post("/predict", files={"file": ("test.jpg", b"test", "image/jpeg")}).status_code, 403)
+            self.assertEqual(self.client.post("/predict", files={"file": ("test.mp4", b"test", "video/mp4")}).status_code, 403)
             self.assertEqual(self.client.get(f"/api/v1/cases/{self.case_id}/artifacts").status_code, 403)
             storage.assert_not_called()
 
@@ -121,11 +121,11 @@ class ForensicRouteTests(TestCase):
         self.assertEqual(response.status_code, 413)
 
     def test_empty_and_oversized_uploads_are_rejected(self):
-        file = UploadFile(io.BytesIO(b""), filename="empty.jpg", headers=Headers({"content-type": "image/jpeg"}))
+        file = UploadFile(io.BytesIO(b""), filename="empty.mp4", headers=Headers({"content-type": "video/mp4"}))
         with self.assertRaises(HTTPException) as rejected:
             asyncio.run(read_upload(file))
         self.assertEqual(rejected.exception.status_code, 422)
-        file = UploadFile(io.BytesIO(b"X" * 9), filename="big.jpg", headers=Headers({"content-type": "image/jpeg"}))
+        file = UploadFile(io.BytesIO(b"X" * 9), filename="big.mp4", headers=Headers({"content-type": "video/mp4"}))
         with patch("app.forensic_workflow.StorageConfig.from_env", return_value=SimpleNamespace(max_upload=8)):
             with self.assertRaises(HTTPException) as rejected:
                 asyncio.run(read_upload(file))
@@ -136,3 +136,12 @@ class ForensicRouteTests(TestCase):
         with self.assertRaises(HTTPException) as rejected:
             asyncio.run(read_upload(file))
         self.assertEqual(rejected.exception.status_code, 415)
+
+    def test_photographs_are_rejected_before_being_preserved(self):
+        self.db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(id=uuid.UUID(self.case_id))
+        with patch("app.forensic_routes.preserve") as preserve:
+            for mime in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+                response = self.client.post(f"/api/v1/cases/{self.case_id}/ingest", files={"file": ("foto.jpg", b"\xff\xd8\xff", mime)})
+                self.assertEqual(response.status_code, 415, mime)
+                self.assertIn("Solo se admiten videos", response.json()["detail"])
+            preserve.assert_not_called()

@@ -29,8 +29,8 @@ except OSError as exc:
 PY
 
 # 3. Quién analiza. Por defecto (local/auto) la propia API, con los modelos cargados una sola vez.
-#    Un worker carga otra copia de los modelos (~5 GB): en una VM de 12 GB, API + worker agotan
-#    la memoria al analizar un video. Solo se arrancan con INFERENCE_MODE=worker.
+#    Un worker es otro proceso con los mismos modelos: en una VM de 12 GB no aporta velocidad.
+#    Solo se arranca con INFERENCE_MODE=worker.
 if [[ "${INFERENCE_MODE:-auto}" == "worker" ]]; then
   # Redis local, solo en loopback y sin persistencia (los resultados de
   # Celery son efímeros; lo pericial vive en PostgreSQL y R2).

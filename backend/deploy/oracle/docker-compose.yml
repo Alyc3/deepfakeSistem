@@ -18,8 +18,8 @@ services:
     env_file: ../../.env
     environment:
       PORT: "8000"
-      # La API analiza en su propio proceso: los modelos se cargan una sola vez (~7 GB).
-      # Con un worker serían dos copias y la VM de 12 GB se queda sin memoria al analizar video.
+      # La API analiza en su propio proceso: los modelos se cargan una sola vez (~8 GB, leídos
+      # del disco según hacen falta). Un worker aparte duplicaría la memoria de trabajo.
       INFERENCE_MODE: local
       OMP_NUM_THREADS: "${THREADS:-4}"
       MKL_NUM_THREADS: "${THREADS:-4}"
