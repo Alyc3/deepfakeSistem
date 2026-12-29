@@ -40,6 +40,7 @@ COPY --chown=user models/Sonda_De_Escena_Generada ./models/Sonda_De_Escena_Gener
 COPY --chown=user scripts/fetch_models.py ./scripts/fetch_models.py
 RUN python scripts/fetch_models.py scene_generated && rm -rf /home/user/.cache/huggingface
 RUN python scripts/fetch_models.py temporal_trace && rm -rf /home/user/.cache/huggingface
+RUN python scripts/fetch_models.py lip_sync
 RUN python scripts/fetch_models.py face_forgery && rm -rf /home/user/.cache/huggingface
 # TwinD pide cuenta de Hugging Face: el token llega como secreto del build y no queda en la imagen.
 RUN --mount=type=secret,id=hf_token,uid=1000 \

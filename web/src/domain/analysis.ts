@@ -13,6 +13,7 @@ export interface ModelSignals {
   face_forgery?: number;
   face_synthesis?: number;
   temporal_trace?: number;
+  lip_sync?: number;
   scene_generated?: number;
   [key: string]: number | undefined;
 }
@@ -87,6 +88,7 @@ export const MODEL_SEQUENCE: ReadonlyArray<keyof ModelSignals & string> = [
   "face_forgery",
   "face_synthesis",
   "temporal_trace",
+  "lip_sync",
   "scene_generated",
 ];
 

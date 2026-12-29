@@ -53,7 +53,7 @@ def measure_video(path: Path, detectors) -> dict:
     frames, moments = read_video(data)
     if not frames:
         raise ValueError("Video sin fotogramas decodificables")
-    measured = measure(frames, moments, detectors)
+    measured = measure(frames, moments, detectors, data=data)
     if measured["failed"]:
         # Guardarlo como "sin señal" falsearía el ajuste y no se volvería a medir.
         raise RuntimeError(f"fallaron detectores (¿memoria?): {measured['failed']}")

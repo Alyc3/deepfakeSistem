@@ -178,7 +178,7 @@ class WorkflowTests(unittest.TestCase):
         from app.forensic_workflow import run_inference
         events = []
 
-        def predict(frames, moments, fusion, notify):
+        def predict(frames, moments, fusion, notify, data):
             notify("face", 13, 24, 2.0)
             notify("temporal", 2, 4, 31.2)
             notify("scene", 1, 3, None)
@@ -235,7 +235,7 @@ class PredictTests(unittest.TestCase):
                 (data / label / "v.avi").write_bytes(video(30))
             asked = []
 
-            def measure(frames, moments, detectors):
+            def measure(frames, moments, detectors, data):
                 asked.append(detectors)
                 return {"readings": {k: [1.0] for k in detectors}, "indices": {k: [0] for k in detectors},
                         "seconds": {k: 1 for k in detectors}, "faces": [], "failed": {}}

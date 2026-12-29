@@ -36,6 +36,7 @@ export const MODEL_NAMES: Record<string, string> = {
   face_forgery: "ROSTRO",
   face_synthesis: "ROSTRO SINTÉTICO",
   temporal_trace: "RASTRO TEMPORAL",
+  lip_sync: "LABIOS Y VOZ",
   scene_generated: "ESCENA",
 };
 

@@ -1,10 +1,10 @@
-"""Descarga y prepara los pesos de los cuatro detectores, que no se versionan en git.
+"""Descarga y prepara los pesos de los cinco detectores, que no se versionan en git.
 
 GitHub limita los archivos a 100 MB. Este script los reconstruye desde sus fuentes
 oficiales, siempre en la misma revisión (ver backend/models/README.md). Uso, desde
 backend/ y con el entorno virtual activado:
 
-    python scripts/fetch_models.py                       # los cuatro (~8 GB)
+    python scripts/fetch_models.py                       # los cinco (~8 GB)
     python scripts/fetch_models.py scene_generated       # solo uno
 
 Es idempotente: lo que ya existe no se vuelve a descargar.
@@ -15,9 +15,11 @@ la VM, el archivo .secrets/hf_token). Los demás no la necesitan.
 """
 
 import argparse
+import hashlib
 import json
 import shutil
 import sys
+import urllib.request
 from pathlib import Path
 
 MODELS = Path(__file__).resolve().parent.parent / "models"
@@ -165,10 +167,38 @@ def fetch_temporal():
     print(f"✓ {folder.name} listo")
 
 
+SYNCNET = ("https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model",
+           "961e8696f888fce4f3f3a6c3d5b3267cf5b343100b238e79b2659bff2c605442")
+
+
+def fetch_lips():
+    """Detector de labios y voz: SyncNet, de la web de sus autores, a safetensors."""
+    import io
+
+    import torch
+    from safetensors.torch import save_file
+
+    target = MODELS / "Detector_De_Labios_Y_Voz.safetensors"
+    if target.exists():
+        print(f"✓ {target.name} ya existe")
+        return
+    print(f"Descargando {target.name} (~55 MB)…")
+    with urllib.request.urlopen(SYNCNET[0], timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != SYNCNET[1]:
+        raise RuntimeError("los pesos de SyncNet no son los auditados")
+    state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    tmp = target.with_suffix(".download")
+    save_file({k: v.contiguous().clone() for k, v in state.items()}, tmp)
+    tmp.replace(target)
+    print(f"✓ {target.name} listo")
+
+
 FETCHERS = {
     "face_forgery": lambda: fetch_face("yermandy/GenD_PE_L", "model.safetensors", "Detector_De_Rostro_Manipulado.safetensors"),
     "face_synthesis": lambda: fetch_face("yermandy/TwinD", "TwinD.safetensors", "Detector_De_Rostro_Sintetico.safetensors"),
     "temporal_trace": fetch_temporal,
+    "lip_sync": fetch_lips,
     "scene_generated": fetch_scene,
 }
 

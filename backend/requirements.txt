@@ -10,6 +10,7 @@ opencv-python-headless==5.1.0.95
 timm==1.0.32
 transformers==5.27.1
 safetensors==0.8.0
+av>=16,<19
 
 httpx
 sqlalchemy

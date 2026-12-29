@@ -68,6 +68,7 @@ MODELS = {
     "face_forgery": ("Rostro manipulado", "Intercambio o reanimación del rostro"),
     "face_synthesis": ("Rostro sintético", "Rostros generados por completo"),
     "temporal_trace": ("Rastro temporal", "Cadencia de los generadores entre fotogramas"),
+    "lip_sync": ("Labios y voz", "Desajuste entre la boca y el audio"),
 }
 
 PAGE_W, PAGE_H = A4

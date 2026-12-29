@@ -145,13 +145,14 @@ def provenance() -> dict:
     for path in [*sources, *weights]:
         stat = path.stat()
         inventory[str(path.relative_to(BACKEND)).replace("\\", "/")] = fingerprint(str(path), stat.st_size, stat.st_mtime_ns)
-    return {"files_sha256": inventory, "packages": {name: importlib.metadata.version(name) for name in ["torch", "torchvision", "transformers", "timm", "cryptography"]}}
+    return {"files_sha256": inventory, "packages": {name: importlib.metadata.version(name) for name in ["torch", "torchvision", "transformers", "timm", "av", "cryptography"]}}
 
 
 def run_inference(data: bytes, progress_callback=None) -> dict:
     notify = progress_callback or (lambda *args, **options: None)
     texts = {"face": ("inference", "Rostro {}/{} · buscando manipulación o síntesis"),
              "temporal": ("inference", "Momento {}/{} · buscando la cadencia de los generadores"),
+             "lips": ("inference", "Labios y voz · comprobando si coinciden"),
              "scene": ("scene", "Encuadre completo {}/{} · buscando rastros de generación")}
 
     def on_reading(kind, current, total, second):
@@ -171,7 +172,7 @@ def run_inference(data: bytes, progress_callback=None) -> dict:
         if len(frames) == 1:   # OpenCV también abre fotografías, aunque se envíen como video
             raise HTTPException(422, "La evidencia no es un video: contiene una sola imagen")
         notify("inference", f"{len(frames)} fotogramas extraídos; ejecutando los detectores")
-        return video_analysis.predict(frames, moments, fusion.load(), on_reading)
+        return video_analysis.predict(frames, moments, fusion.load(), on_reading, data)
 
 
 def analyze_and_archive(db, case, evidence, perito, progress_callback=None):

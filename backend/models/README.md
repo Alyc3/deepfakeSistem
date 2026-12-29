@@ -15,12 +15,13 @@ documentación, informes periciales y comunicación del equipo. Solo se analizan
 | **Detector De Rostro Manipulado** | `face_forgery` | ROSTRO | [GenD](https://github.com/yermandy/GenD) (WACV 2026), PE-Core-L | Intercambio o reanimación: 12 rostros alineados | `Detector_De_Rostro_Manipulado.safetensors` (1,3 GB) | MIT |
 | **Detector De Rostro Sintético** | `face_synthesis` | ROSTRO SINTÉTICO | [TwinD](https://github.com/yermandy/TwinD) (2026), PE-Core-L | Rostros generados por completo: los mismos 12 | `Detector_De_Rostro_Sintetico.safetensors` (1,3 GB) | CC BY-NC 4.0, acceso con cuenta |
 | **Detector Temporal** | `temporal_trace` | RASTRO TEMPORAL | [CaDet](https://github.com/showlab/vae-rhythm) (2026), 2 × DINOv3 ViT-L | El ritmo entre fotogramas: 4 momentos de un segundo | `Detector_Temporal/` (2,4 GB) | MIT + [licencia de DINOv3](https://ai.meta.com/resources/models-and-libraries/dinov3-license/) |
+| **Detector De Labios Y Voz** | `lip_sync` | LABIOS Y VOZ | [SyncNet](https://www.robots.ox.ac.uk/~vgg/software/lipsync/) (Oxford VGG) | Si la boca acompaña a la voz: el tramo de 8 segundos con más voz | `Detector_De_Labios_Y_Voz.safetensors` (55 MB) | MIT |
 | **Sonda De Escena Generada** | `scene_generated` | ESCENA | SigLIP2-SO400M + DINOv2-L | Generación en el encuadre completo: 3 encuadres | `Sonda_De_Escena_Generada/` (2,9 GB) | MIT |
 
 Las claves aparecen en `models` (la señal de cada detector) y en `explanation.weights` (la
 ponderación del mapa de calor).
 
-> ⚠️ **Los pesos de los cuatro detectores no se versionan en git** (GitHub limita los archivos
+> ⚠️ **Los pesos de los cinco detectores no se versionan en git** (GitHub limita los archivos
 > a 100 MB). En un clon nuevo, reconstrúyelos desde `backend/` con
 > `python scripts/fetch_models.py`: descarga siempre la misma revisión de cada fuente. TwinD
 > exige aceptar antes [sus condiciones](https://huggingface.co/yermandy/TwinD) y ejecutar
@@ -28,6 +29,33 @@ ponderación del mapa de calor).
 
 Todos se guardan en `safetensors` (solo tensores, sin código) y se usan mapeados desde el
 disco: no se copian en memoria. No hay descargas mientras se analiza.
+
+## Análisis Multimodal: Labios Y Voz
+
+Cuatro detectores miran solo la imagen. El **Detector De Labios Y Voz** compara la imagen con el
+audio: lleva la boca y la voz a un mismo espacio y busca en qué desfase encajan. Si son la misma
+escena, uno encaja mucho mejor que los demás; esa ventaja es la **confianza**.
+
+- **Solo cuenta el desajuste.** Desde una confianza de 3 (el corte habitual en la literatura para
+  dar un video por sincronizado) la lectura es 0. Que los labios encajen no prueba que el video
+  sea auténtico: los avatares modernos van mejor sincronizados que muchas personas reales.
+- **Sin voz no opina.** Hace falta voz en el 60 % del tramo. Un video mudo se dictamina con el
+  resto, como uno sin rostro.
+- **Un doblaje, una voz en off o un audio desplazado también desajustan los labios.** Cuando la
+  señal es clara, `caveat` se lo recuerda al perito.
+
+**Qué aporta.** En una prueba previa con 164 de los 400 videos, la AUC del conjunto subió de 0,85
+a 0,89 y los videos con dictamen, del 43 % al 60 %, con la misma precisión (89 y 90 %). La mejora
+está en los videos de redes sociales (0,87 → 0,93); en los avatares animados con voz baja (0,80 →
+0,73). Son cifras provisionales: la definitiva saldrá de los 400.
+
+**Estado: pendiente de calibrar.** No tiene peso en `fusion.json` y, por tanto, no se ejecuta en
+producción hasta completar la [prueba](../README.md).
+
+**Alternativas revisadas (diciembre de 2026).** [PE-AV](https://arxiv.org/abs/2512.19687) (Meta,
+2026, Apache 2.0) se mide en la misma prueba como candidato a mejorarlo o sustituirlo.
+[HAVIC](https://arxiv.org/abs/2603.23960) (CVPR 2026) se descartó: sus autores confirman que los
+pesos publicados no son los del artículo.
 
 ## Fusión Calibrada
 
@@ -74,7 +102,8 @@ lo juzga un ajuste que no lo vio (ni a su protagonista), ni para los pesos ni pa
 deben citarse. Evaluar después `fusion.json` sobre esos mismos videos da cifras
 infladas; para una prueba independiente hacen falta videos nuevos.
 
-**Uso en publicaciones.** DINOv3 obliga a reconocer su uso; TwinD exige citar a sus autores
+**Uso en publicaciones.** SyncNet pide citar a Chung y Zisserman, *Out of time: automated lip sync
+in the wild* (2016). DINOv3 obliga a reconocer su uso; TwinD exige citar a sus autores
 y, como sus derivados, no admite uso comercial.
 
 ---
@@ -87,6 +116,7 @@ y, como sus derivados, no admite uso comercial.
 | **Detector De Rostro Manipulado** | [yermandy/GenD_PE_L](https://huggingface.co/yermandy/GenD_PE_L) | Ninguna |
 | **Detector De Rostro Sintético** | [yermandy/TwinD](https://huggingface.co/yermandy/TwinD) | Ninguna |
 | **Detector Temporal** | [Jack97/CaDet](https://huggingface.co/Jack97/CaDet) sobre [DINOv3 ViT-L](https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m) | Adaptadores fusionados en los backbones |
+| **Detector De Labios Y Voz** | [syncnet_v2.model](https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model), de [syncnet_python](https://github.com/joonson/syncnet_python) | Convertido a `safetensors`; se verifica su SHA-256 |
 | **Sonda De Escena Generada** | [Bombek1/ai-image-detector-siglip-dinov2](https://huggingface.co/Bombek1/ai-image-detector-siglip-dinov2) | LoRA fusionados en los backbones, en fp32 |
 
 ---
@@ -97,15 +127,18 @@ y, como sus derivados, no admite uso comercial.
 flowchart TD
     A[Video recibido] --> B[24 fotogramas repartidos<br/>con marca de tiempo]
     A --> C[4 momentos<br/>de un segundo]
+    A --> S[Audio y tramo<br/>con más voz]
     B --> Y[Detector Facial YuNet<br/>localiza y endereza el rostro]
     Y --> D1[Rostro Manipulado<br/>media de 12 rostros]
     Y --> D2[Rostro Sintético<br/>media de 12 rostros]
     B --> D4[Escena Generada<br/>mediana de 3 encuadres]
     C --> D3[Detector Temporal<br/>media de 4 momentos]
+    S --> D5[Labios y Voz<br/>desajuste en 8 segundos]
     D1 --> F{Fusión calibrada<br/>probabilidad conjunta}
     D2 --> F
     D3 --> F
     D4 --> F
+    D5 -. pendiente de calibrar .-> F
     F -- "≥ fake_above" --> G[MANIPULADO]
     F -- "≤ real_below" --> I[REAL]
     F -- "entre ambos" --> J[INDICIOS<br/>con nota para el perito]
@@ -132,7 +165,8 @@ ningún fotograma tiene rostro, esos detectores no opinan y el dictamen lo advie
 ### Paso 3 — Lectura De Los Detectores
 
 Cada detector entrega sus lecturas y se resumen en una señal por video: la **media** en los
-faciales y la **mediana** en la escena, que prefiere los encuadres que el rostro no domina.
+faciales y el temporal, y la **mediana** en la escena, que prefiere los encuadres que el rostro no
+domina. El de labios y voz da una sola lectura.
 Si uno falla, el análisis continúa sin él y el dictamen lo dice.
 
 ### Paso 4 — Dictamen
@@ -158,7 +192,8 @@ implementa en `backend/app/explain.py`.
 
 **Método.** EigenCAM: primer componente principal de los últimos tokens de parche de cada
 detector, sin gradientes. Se dibuja con las activaciones guardadas durante el análisis, sin
-una segunda pasada. El Detector Temporal no tiene mapa: su señal está entre fotogramas.
+una segunda pasada. El Detector Temporal y el de Labios Y Voz no tienen mapa: su señal está entre
+fotogramas o entre la imagen y el audio.
 
 **Fusión.** Cada mapa se sitúa sobre el fotograma completo y se combinan por **máximo
 ponderado por píxel**, con wᵢ = señal de cada detector:

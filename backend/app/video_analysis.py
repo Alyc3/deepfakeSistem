@@ -12,8 +12,8 @@ import time
 import cv2
 import numpy as np
 
-from app import explain, face_forgery_model, scene_model, temporal_trace_model
-from app.fusion import DETECTORS, FACE_DETECTORS, FACE_FRAMES, SCENE_FRAMES, logit, spread, video_signals
+from app import explain, face_forgery_model, lip_sync_model, scene_model, temporal_trace_model
+from app.fusion import CAVEAT_LIPS, DETECTORS, FACE_DETECTORS, FACE_FRAMES, LIPS_APART, SCENE_FRAMES, logit, spread, video_signals
 from app.preprocessing import expand_box, largest_face
 
 logger = logging.getLogger("certiface.video")
@@ -27,6 +27,7 @@ def available_detectors() -> tuple[str, ...]:
     present = {
         **{key: face_forgery_model.available(key) for key in FACE_DETECTORS},
         "temporal_trace": temporal_trace_model.available(),
+        "lip_sync": lip_sync_model.available(),
         "scene_generated": scene_model.available(),
     }
     return tuple(key for key in DETECTORS if present[key])
@@ -38,15 +39,16 @@ def preload(detectors) -> None:
         if key in FACE_DETECTORS:
             face_forgery_model.load(key)
         else:
-            {"temporal_trace": temporal_trace_model, "scene_generated": scene_model}[key].load()
+            {"temporal_trace": temporal_trace_model, "lip_sync": lip_sync_model, "scene_generated": scene_model}[key].load()
 
 
-def measure(frames, moments, detectors, notify=None, keep=None) -> dict:
+def measure(frames, moments, detectors, notify=None, keep=None, data=None) -> dict:
     """Lecturas crudas de cada detector.
 
     frames y moments son los de preprocessing.read_video: [(imagen, segundo)] y, solo
-    para el detector temporal, [(imágenes, segundo)]. notify(etapa, actual,
-    total, segundo) informa del avance; las etapas son "face", "temporal" y "scene".
+    para el detector temporal, [(imágenes, segundo)]. data: el archivo de video, que el
+    detector de labios y voz necesita para oír el audio. notify(etapa, actual, total,
+    segundo) informa del avance; las etapas son "face", "temporal", "lips" y "scene".
     keep: dict donde guardar las activaciones con que se dibujan los mapas de calor.
 
     Devuelve `readings` {clave: [valor, …]}, `indices` {clave: [fotograma o momento, …]},
@@ -73,6 +75,8 @@ def measure(frames, moments, detectors, notify=None, keep=None) -> dict:
                 logger.exception("Falló %s en el fotograma %d; se omite.", key, i + 1)
                 failed[key] = failed.get(key, 0) + 1
                 continue
+            if value is None:   # no había nada que leer (un video sin voz)
+                continue
             readings[key].append(value)
             indices[key].append(i)
         seconds[key] = round(time.perf_counter() - started, 2)
@@ -98,6 +102,9 @@ def measure(frames, moments, detectors, notify=None, keep=None) -> dict:
         record("temporal_trace", [(k, images) for k, (images, _second) in enumerate(moments)],
                lambda _k, images: temporal_trace_model.score(images), "temporal", source=moments)
 
+    if "lip_sync" in detectors:
+        record("lip_sync", [(0, data)] if data else [], lambda _i, video: lip_sync_model.score(video), "lips", source=[(None, None)])
+
     if "scene_generated" in detectors:
         dominated = {f["index"] for f in faces if f["fraction"] > CONTEXT_FACE_MAX_FRACTION}
         faced = [f["index"] for f in faces if f["index"] not in dominated]
@@ -113,13 +120,15 @@ def measure(frames, moments, detectors, notify=None, keep=None) -> dict:
     return {"readings": readings, "indices": indices, "faces": faces, "seconds": seconds, "failed": failed}
 
 
-def predict(frames, moments, fusion, notify=None) -> dict:
+def predict(frames, moments, fusion, notify=None, data=None) -> dict:
     """Dictamen del video, con sus señales y mapas de calor."""
     keep = {}
-    measured = measure(frames, moments, fusion.detectors, notify, keep)
+    measured = measure(frames, moments, fusion.detectors, notify, keep, data)
     readings, indices = measured["readings"], measured["indices"]
     signals = video_signals(readings)
     label, confidence, caveat = fusion.verdict(signals)
+    if (signals.get("lip_sync") or 0) >= LIPS_APART and label != "Real":
+        caveat = " ".join(filter(None, (caveat, CAVEAT_LIPS)))
     lost = [key for key in measured["failed"] if not readings[key]]
     if lost:
         caveat = " ".join(filter(None, (caveat, f"No se pudo ejecutar: {', '.join(lost)}. El dictamen se emitió sin esa señal.")))

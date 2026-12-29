@@ -91,6 +91,7 @@ deepfakeSistem/
 │   │   ├── fusion.py          # De las señales al dictamen (models/fusion.json)
 │   │   ├── face_forgery_model.py   # Rostro manipulado (GenD) y sintético (TwinD)
 │   │   ├── temporal_trace_model.py # Rastro temporal (CaDet)
+│   │   ├── lip_sync_model.py  # Labios y voz: imagen y audio (SyncNet)
 │   │   ├── scene_model.py     # Escena generada (SigLIP2 + DINOv2)
 │   │   ├── detector_runtime.py # Carga de pesos mapeados desde el disco
 │   │   ├── explain.py         # Mapa de calor explicativo (EigenCAM fusionado)
@@ -105,6 +106,7 @@ deepfakeSistem/
 │   ├── scripts/
 │   │   ├── fetch_models.py    # Reconstruye los pesos no versionados
 │   │   ├── evaluate_videos.py # Mide los detectores sobre videos etiquetados
+│   │   ├── experimento_deteccion.py # Prueba completa de las mejoras (backend/README.md)
 │   │   └── fit_fusion.py      # Ajusta la fusión y calcula sus métricas
 │   ├── models/                # Ver models/README.md (catálogo y procedimiento)
 │   │   ├── fusion.json                   # Pesos y umbrales calibrados
@@ -112,6 +114,7 @@ deepfakeSistem/
 │   │   ├── Detector_De_Rostro_Manipulado.safetensors  # 1,3 GB
 │   │   ├── Detector_De_Rostro_Sintetico.safetensors   # 1,3 GB
 │   │   ├── Detector_Temporal/            # 2,4 GB
+│   │   ├── Detector_De_Labios_Y_Voz.safetensors       # 55 MB
 │   │   └── Sonda_De_Escena_Generada/     # 2,9 GB
 │   └── requirements.txt
 └── web/                       # Aplicación web (Astro + TypeScript)
@@ -201,13 +204,13 @@ Son los paquetes directos de la API, modelos, almacenamiento y ejecución
 asíncrona: `fastapi`, `uvicorn[standard]`, `torch`,
 `torchvision`, `pillow`, `opencv-python-headless`,
 `python-multipart` (obligatorio para recibir `multipart/form-data`), `timm`,
-`transformers`, `safetensors`, `celery[redis]` y `reportlab` (los últimos permiten el
-worker Redis/Celery y el informe PDF). La descarga es
+`transformers`, `safetensors`, `av` (lee el audio de los videos), `celery[redis]` y
+`reportlab` (los últimos permiten el worker Redis/Celery y el informe PDF). La descarga es
 grande, principalmente por PyTorch y sus bibliotecas CUDA.
 
 ### 4. Descargar los pesos grandes
 
-Los cuatro detectores (~8 GB en total) **no se versionan en git** por el límite
+Los cinco detectores (~8 GB en total) **no se versionan en git** por el límite
 de 100 MB por archivo de GitHub. Un script los descarga de sus fuentes oficiales y les aplica las
 mismas conversiones documentadas:
 
@@ -387,15 +390,21 @@ están en [`docs/DESPLIEGUE_ORACLE.md`](docs/DESPLIEGUE_ORACLE.md).
 > documenta el procedimiento completo de determinación paso a paso (con
 > diagrama de flujo) y el catálogo de modelos con su Nombre Estándar.
 
-Solo se analizan **videos**. El dictamen combina cuatro detectores con pesos y umbrales
-aprendidos de 400 videos etiquetados (`backend/models/fusion.json`):
+Solo se analizan **videos**, y el análisis es **multimodal**: cuatro detectores miran la imagen
+y un quinto compara la imagen con el audio. El dictamen los combina con pesos y umbrales
+aprendidos de videos etiquetados (`backend/models/fusion.json`):
 
 | Detector | Clave API | Qué mira | Lecturas por video |
 |---|---|---|---|
 | **Rostro manipulado** (GenD) | `face_forgery` | Intercambio o reanimación del rostro | 12 rostros alineados |
 | **Rostro sintético** (TwinD) | `face_synthesis` | Rostros generados por completo | Los mismos 12 rostros |
 | **Rastro temporal** (CaDet) | `temporal_trace` | La cadencia que dejan los generadores entre fotogramas | 4 momentos de 1 segundo |
+| **Labios y voz** (SyncNet) | `lip_sync` | Si el movimiento de la boca acompaña a la voz | El tramo de 8 segundos con más voz |
 | **Escena generada** (SigLIP2 + DINOv2) | `scene_generated` | Rastros de generación en el encuadre completo | 3 encuadres |
+
+> **Labios y voz está pendiente de calibrar.** Solo se ejecutan los detectores que tienen peso en
+> `fusion.json`, y este lo recibirá con la [prueba completa](backend/README.md). Las cifras de
+> abajo son las del ajuste vigente, con los otros cuatro.
 
 La probabilidad conjunta decide: por encima de `fake_above` es **MANIPULADO**, por debajo
 de `real_below` es **REAL** y, entre ambos umbrales, **INDICIOS**: el sistema solo se
@@ -412,6 +421,9 @@ fotografías se retiraron el 2026-12-28; el motivo y las mediciones están en
 ```bash
 python -m scripts.evaluate_videos --data RUTA    # RUTA contiene Real/ y Fake/
 ```
+
+La prueba completa de las mejoras en curso, paso a paso y con las órdenes para copiar, está en
+[backend/README.md](backend/README.md).
 
 ---
 
@@ -453,7 +465,7 @@ La respuesta expone `models` (señal de cada detector, de 0 a 1), `raw_signals`,
 
 ### `detector_runtime.py` — carga de los modelos
 
-Los cuatro detectores se cargan al arrancar con sus pesos **mapeados desde el disco**
+Los detectores con peso en `fusion.json` se cargan al arrancar con sus pesos **mapeados desde el disco**
 (`safetensors`): no se copian en memoria y el sistema puede soltarlos y releerlos. Así
 caben en una VM de 12 GB.
 
@@ -474,7 +486,7 @@ endereza como en el entrenamiento de los detectores.
 
 **Extracción.** `read_video` toma en una sola pasada hasta 24 fotogramas repartidos por
 **todo** el video, aunque el contenedor declare mal su duración, y 4 momentos de un segundo
-para el detector temporal. Si OpenCV no puede decodificar el video, el endpoint responde
+para el detector temporal. El audio lo lee aparte `lip_sync_model`, con PyAV. Si OpenCV no puede decodificar el video, el endpoint responde
 **422** con la causa.
 
 ---
