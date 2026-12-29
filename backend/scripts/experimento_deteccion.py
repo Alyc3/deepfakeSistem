@@ -1,22 +1,28 @@
-"""Experimento: ¿por qué rinde poco TwinD, y qué aporta mirar más momentos del video?
+"""Prueba completa de las mejoras: TwinD oficial, más momentos del video y labios con voz.
 
 Se ejecuta en el equipo con GPU, desde backend/ y con el entorno virtual activado:
 
     git clone https://github.com/yermandy/TwinD.git twind_oficial
     git -C twind_oficial checkout c9aac5c3af37aac27a07cb69389cba20d68698ba
-    pip install imageio av tqdm
+    pip install -r requirements.txt imageio tqdm
+    python scripts/fetch_models.py
     python -m scripts.experimento_deteccion --data RUTA --limite 1      # prueba rápida
     python -m scripts.experimento_deteccion --data RUTA
 
 RUTA contiene Real/, Fake/ y manifiesto.csv. Es reanudable: la misma orden sigue donde quedó.
 
-1. `oficial`: pasa cada video por el programa oficial de TwinD y cambia una pieza cada vez
-   (el modelo, el localizador de rostros, el lector de video) para ver cuál baja el resultado.
-2. `originales`: repite la medida oficial con los archivos originales, antes de recodificarlos.
-   Descarga cada uno (~4 GB en total), lo mide y lo borra.
-3. `temporal`: lee 4 momentos por video con el detector temporal y guarda sus señales internas.
+Va primero lo que hace falta para recalibrar la fusión:
 
-Deja en --out (por defecto, resultados_eval_experimento/) los .jsonl y la carpeta vectores/.
+1. `labios`: compara la boca con la voz (detector de labios y voz, SyncNet).
+2. `temporal`: lee 4 momentos por video con el detector temporal y guarda sus señales internas.
+3. `peav`: guarda lo que ve y oye PE-AV (Meta, CVPR 2026) en el mismo tramo que `labios`, para
+   decidir después si lo mejora. Descarga el modelo la primera vez.
+4. `oficial`: pasa cada video por el programa oficial de TwinD y cambia una pieza cada vez
+   (el modelo, el localizador de rostros, el lector de video) para ver cuál baja el resultado.
+5. `originales`: repite la medida oficial con los archivos originales, antes de recodificarlos.
+   Descarga cada uno (~4 GB en total), lo mide y lo borra.
+
+Deja en --out (por defecto, resultados_eval_experimento/) los .jsonl y las carpetas vectores*/.
 """
 from __future__ import annotations
 
@@ -40,7 +46,8 @@ if str(BACKEND) not in sys.path:
 FRAMES = 32             # los del artículo
 BATCH = 8               # recortes por tanda en el programa oficial, para que quepa en 6 GB
 REAL_ORIGINALS = 40     # auténticos cuyo original se descarga (pesan ~60 MB cada uno)
-PARTS = ("oficial", "originales", "temporal")
+PARTS = ("labios", "temporal", "peav", "oficial", "originales")
+PEAV = "facebook/pe-av-small"   # Apache 2.0
 VARIANTS = {
     "oficial": "programa oficial completo",
     "modelo_nuestro": "… con nuestro modelo",
@@ -205,14 +212,75 @@ def measure_temporal(path: Path, vectors: Path) -> dict:
             "heads": {name: [[round(v, 5) for v in row] for row in rows] for name, rows in outputs.items()}}
 
 
+def measure_lips(path: Path) -> dict:
+    from app import lip_sync_model as lips
+
+    result = lips.analyze(path.read_bytes(), only_voiced=False)
+    return {"scores": [v for v in (lips.mismatch(result),) if v is not None], **result}
+
+
+class Perception:
+    """PE-AV: codificador de imagen y sonido. Aquí no dictamina; solo se guardan sus vectores."""
+
+    def __init__(self):
+        import torch
+        from transformers import PeAudioVideoModel, PeAudioVideoProcessor
+
+        self.torch = torch
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
+        model = PeAudioVideoModel.from_pretrained(PEAV, dtype=self.dtype)
+        for part in (model, model.audio_model, model.video_model):   # el codificador de texto no se usa
+            part.text_model = None
+        self.model = model.to(self.device).eval()
+        self.processor = PeAudioVideoProcessor.from_pretrained(PEAV)
+
+    def encode(self, faces: np.ndarray, sound: np.ndarray) -> dict:
+        """faces: RGB uint8 [T, alto, ancho, 3] a 25 por segundo; sound: int16 a 48 kHz del mismo tramo."""
+        torch, model = self.torch, self.model
+        audio = self.processor.feature_extractor(sound.astype(np.float32) / 32768, sampling_rate=48_000, return_tensors="pt")
+        video = self.processor.video_processor([torch.from_numpy(faces).permute(0, 3, 1, 2)], do_sample_frames=False, return_tensors="pt")
+        with torch.inference_mode():
+            out = model.audio_video_encoder(input_values=audio["input_values"].to(self.device, self.dtype),
+                                            pixel_values_videos=video["pixel_values_videos"].to(self.device, self.dtype))
+            heard, seen = out.audio_model_output, out.video_model_output
+            vectors = {"audio": model.audio_model.audio_head(heard.pooler_output), "video": model.video_model.video_head(seen.pooler_output),
+                       "both": model.audio_video_head(out.pooler_output)}
+            a = torch.nn.functional.normalize(model.audio_model.audio_head(heard.last_hidden_state)[0].float(), dim=-1)
+            v = torch.nn.functional.normalize(model.video_model.video_head(seen.last_hidden_state)[0].float(), dim=-1)
+            count = min(len(a), len(v))
+            similar = a[:count] @ v[:count].T
+            curve = [float(similar.diagonal(shift).mean()) for shift in range(-15, 16)]
+        return {"curve": curve, **{k: x[0].float().cpu().numpy() for k, x in vectors.items()}}
+
+
+def measure_perception(path: Path, perception: Perception, vectors: Path) -> dict:
+    from app import lip_sync_model as lips
+
+    data = path.read_bytes()
+    track = lips.read_track(data)
+    if track is None:
+        return {"reason": "sin audio"}
+    frames = lips.read_window(data, track.start)
+    faces = lips.crop_mouths(frames)
+    if faces is None:
+        return {"reason": "sin rostro"}
+    start = track.start * 48_000 // lips.FPS
+    sound = lips.read_audio(data, 48_000)[start:start + len(frames) * 48_000 // lips.FPS]
+    found = perception.encode(faces[..., ::-1].copy(), sound)
+    vectors.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(vectors, **{k: found[k].astype(np.float16) for k in ("audio", "video", "both")})
+    return {"curve": [round(v, 5) for v in found["curve"]], "voiced": round(track.voiced, 4)}
+
+
 def release_memory() -> None:
     """Suelta los modelos de la parte anterior: sin sitio en la GPU, los siguientes irían a la CPU."""
     import torch
 
-    from app import face_forgery_model, temporal_trace_model
+    from app import face_forgery_model, lip_sync_model, temporal_trace_model
 
-    face_forgery_model.load.cache_clear()
-    temporal_trace_model.load.cache_clear()
+    for module in (face_forgery_model, temporal_trace_model, lip_sync_model):
+        module.load.cache_clear()
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -258,6 +326,7 @@ def report(out: Path, manifest: list[dict]) -> None:
                          for f, r in load_done(out / f"{store}.jsonl").items() if r["scores"].get(name)}
     columns["temporal, 1 momento"] = {f: r["scores"][0] for f, r in load_done(out / "temporal.jsonl").items()}
     columns["temporal, 4 momentos"] = {f: float(np.mean(r["scores"])) for f, r in load_done(out / "temporal.jsonl").items()}
+    columns["labios y voz"] = {f: r["scores"][0] for f, r in load_done(out / "labios.jsonl").items() if r["scores"]}
 
     def cell(values, fakes, reals):
         chosen = [(v, int(info[f]["clase"] == "Fake")) for f, v in values.items() if f in info and (fakes(info[f]) or reals(info[f]))]
@@ -301,19 +370,31 @@ def main():
     (args.out / "equipo.json").write_text(json.dumps(machine, indent=2, ensure_ascii=False), encoding="utf-8")
     print("Equipo:", machine, flush=True)
 
-    from app import face_forgery_model, temporal_trace_model
+    from app import face_forgery_model, lip_sync_model, temporal_trace_model
 
-    official, failed = None, 0
+    official, perception, failed = None, None, 0
     for part in parts:
         store = args.out / f"{part}.jsonl"
         done = load_done(store)
         todo = [r for r in pending(part, manifest, args.limite) if r["archivo"] not in done]
         print(f"\n[{part}] {len(todo)} videos por medir", flush=True)
-        if todo and part == "temporal":
-            official = None
+        if todo and part in ("temporal", "labios", "peav"):
+            official = perception = None
             release_memory()
-            announce("Detector temporal", temporal_trace_model.load()[-1])
+            if part == "temporal":
+                announce("Detector temporal", temporal_trace_model.load()[-1])
+            elif part == "labios":
+                announce("Detector de labios y voz", lip_sync_model.load()[-1])
+            else:
+                try:
+                    perception = Perception()
+                except Exception as error:   # una parte opcional no debe echar a perder las demás
+                    failed += 1
+                    print(f"PE-AV no se pudo cargar y se omite: {type(error).__name__}: {error}", flush=True)
+                    continue
+                announce("PE-AV", perception.device)
         elif todo and official is None:
+            perception = None
             release_memory()
             # El nuestro va primero: solo usa la GPU si al cargarlo la encuentra desocupada.
             announce("Nuestra versión de TwinD", face_forgery_model.load("face_synthesis")[1])
@@ -329,8 +410,12 @@ def main():
                         row |= measure_official(args.data / r["archivo"], official)
                     elif part == "originales":
                         row |= measure_original(r["url_original"], official)
-                    else:
+                    elif part == "temporal":
                         row |= measure_temporal(args.data / r["archivo"], args.out / "vectores" / f"{Path(r['archivo']).stem}.npz")
+                    elif part == "labios":
+                        row |= measure_lips(args.data / r["archivo"])
+                    else:
+                        row |= measure_perception(args.data / r["archivo"], perception, args.out / "vectores_peav" / f"{Path(r['archivo']).stem}.npz")
                 except Exception as error:
                     failed += 1
                     row["error"] = f"{type(error).__name__}: {error}"
@@ -340,7 +425,7 @@ def main():
                       + (f" · ERROR {row['error']}" if "error" in row else ""), flush=True)
     report(args.out, manifest)
     if failed:
-        print(f"\n{failed} mediciones con error: repite la misma orden para reintentarlas.")
+        print(f"\nMediciones con error: {failed}. Repite la misma orden para reintentarlas.")
     print(f"\nListo. Resultados en {args.out.resolve()}")
 
 
