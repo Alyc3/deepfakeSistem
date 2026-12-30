@@ -4,7 +4,7 @@ GitHub limita los archivos a 100 MB. Este script los reconstruye desde sus fuent
 oficiales, siempre en la misma revisión (ver backend/models/README.md). Uso, desde
 backend/ y con el entorno virtual activado:
 
-    python scripts/fetch_models.py                       # los cinco (~8 GB)
+    python scripts/fetch_models.py                       # los cinco (~7 GB)
     python scripts/fetch_models.py scene_generated       # solo uno
 
 Es idempotente: lo que ya existe no se vuelve a descargar.
@@ -100,23 +100,7 @@ def fetch_scene():
     print(f"✓ {folder.name} listo" + (f" ({previous.name} ya no hace falta)" if previous.exists() else ""))
 
 
-def merge_artifact(base: dict, adapter: dict) -> dict:
-    """DINOv3 + LoRA (rango 16, alfa 32) → pesos corrientes de temporal_trace_model.ArtifactPath."""
-    merged = {f"vision.{k}": v.float() for k, v in base.items()}
-    pending = {k for k in adapter if "lora_" in k}
-    for name in base:
-        if not name.endswith("attn.qkv.weight"):
-            continue
-        prefix = f"vision.base_model.model.{name.removesuffix('.weight')}."
-        down, up = (f"{prefix}lora_{side}.default.weight" for side in "AB")
-        merged[f"vision.{name}"] = merged[f"vision.{name}"] + 2.0 * (adapter[up].float() @ adapter[down].float())
-        pending -= {down, up}
-    if pending:
-        raise RuntimeError(f"Adaptadores de CaDet sin aplicar: {sorted(pending)[:3]}")
-    return merged | {k: v.float() for k, v in adapter.items() if k.startswith("head")}
-
-
-def merge_semantic(base: dict, adapter: dict) -> dict:
+def merge_content(base: dict, adapter: dict) -> dict:
     """DINOv3 con el último componente SVD de cada atención sustituido por el entrenado."""
     import torch
 
@@ -141,30 +125,28 @@ def merge_semantic(base: dict, adapter: dict) -> dict:
     return merged | {k: v.float() for k, v in adapter.items() if k.startswith("head")}
 
 
-def fetch_temporal():
-    """Detector Temporal: DINOv3 + adaptadores de CaDet → dos ViT corrientes."""
-    folder = MODELS / "Detector_Temporal"
-    if (folder / "calibration.json").exists():
-        print(f"✓ {folder.name} ya existe")
-        return
-
+def fetch_content():
+    """Detector de contenido generado: DINOv3 + rama de contenido de CaDet → un ViT corriente."""
     from safetensors.torch import load_file, save_file
 
-    print("Descargando Detector Temporal (DINOv3 ~1.2 GB + adaptadores)…")
-    base = load_file(hub_file("timm/vit_large_patch16_dinov3.lvd1689m", "model.safetensors"))
-    source = {name: hub_file("Jack97/CaDet", f"seed0/{name}")
-              for name in ("artifact_path.safetensors", "semantic_path.safetensors", "calibration.json")}
-    folder.mkdir(exist_ok=True)
-    print("Fusionando adaptadores (varios minutos en CPU)…")
-    for name, merge in (("artifact", merge_artifact), ("semantic", merge_semantic)):
-        state = merge(base, load_file(source[f"{name}_path.safetensors"]))
-        # Valores redondeados a fp16, como en la calibración, pero guardados en fp32: así se
-        # usan mapeados desde el disco, sin ocupar 2,4 GB de memoria (temporal_trace_model).
-        save_file({k: v.half().float().contiguous().clone() for k, v in state.items()}, folder / f"{name}.safetensors")
-        del state
-    # Se escribe al final: su presencia indica que la conversión se completó.
-    shutil.copyfile(source["calibration.json"], folder / "calibration.json")
-    print(f"✓ {folder.name} listo")
+    target = MODELS / "Detector_De_Contenido_Generado.safetensors"
+    if target.exists():
+        print(f"✓ {target.name} ya existe")
+        return
+
+    previous = MODELS / "Detector_Temporal" / "semantic.safetensors"    # de versiones anteriores de este script
+    if previous.exists():
+        state = load_file(previous)
+    else:
+        print(f"Descargando {target.name} (DINOv3 ~1.2 GB + adaptador) y fusionándolo (varios minutos en CPU)…")
+        state = merge_content(load_file(hub_file("timm/vit_large_patch16_dinov3.lvd1689m", "model.safetensors")),
+                              load_file(hub_file("Jack97/CaDet", "seed0/semantic_path.safetensors")))
+    tmp = target.with_suffix(".download")
+    # Valores redondeados a fp16, como en la calibración, pero guardados en fp32: así se usan
+    # mapeados desde el disco, sin ocupar 1,2 GB de memoria (content_model).
+    save_file({k: v.half().float().contiguous().clone() for k, v in state.items()}, tmp)
+    tmp.replace(target)
+    print(f"✓ {target.name} listo" + (f" ({previous.parent.name} ya no hace falta)" if previous.exists() else ""))
 
 
 SYNCNET = ("https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model",
@@ -197,7 +179,7 @@ def fetch_lips():
 FETCHERS = {
     "face_forgery": lambda: fetch_face("yermandy/GenD_PE_L", "model.safetensors", "Detector_De_Rostro_Manipulado.safetensors"),
     "face_synthesis": lambda: fetch_face("yermandy/TwinD", "TwinD.safetensors", "Detector_De_Rostro_Sintetico.safetensors"),
-    "temporal_trace": fetch_temporal,
+    "content_generated": fetch_content,
     "lip_sync": fetch_lips,
     "scene_generated": fetch_scene,
 }

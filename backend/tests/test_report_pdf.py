@@ -55,8 +55,8 @@ def embedded_images(pdf: bytes) -> int:
 class ReportPdfTests(unittest.TestCase):
     def test_report_of_the_calibrated_fusion(self):
         """Sin los detectores antiguos y con las señales de la fusión: mismo informe, mismos mapas."""
-        result = {**video_result(frames=16), "models": {"video_generated": 0.07, "face_forgery": 0.88, "temporal_trace": 0.61},
-                  "decisive_models": ["video_generated", "face_forgery", "temporal_trace"],
+        result = {**video_result(frames=16), "models": {"video_generated": 0.07, "face_forgery": 0.88, "content_generated": 0.61},
+                  "decisive_models": ["video_generated", "face_forgery", "content_generated"],
                   "frame_detector": "face_forgery", "fusion_fitted_at": "2026-12-27"}
         self.assertEqual(embedded_images(build(result)), embedded_images(build(video_result(frames=16))))
         self.assertTrue(build({**result, "frame_detector": None, "suspicious_seconds": []}).startswith(b"%PDF"))

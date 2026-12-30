@@ -57,8 +57,8 @@ VERDICTS = {
     "SIN_MANIPULACION": ("SIN MANIPULACIÓN", MOSS_TEXT,
                          "Los detectores no encontraron indicios de manipulación en los fotogramas analizados."),
 }
-# Los tres primeros y «Video generado» ya no se ejecutan: figuran en informes anteriores,
-# que pueden volver a emitirse al guardar la revisión del perito.
+# Los tres primeros, «Video generado» y «Rastro temporal» ya no se ejecutan: figuran en informes
+# anteriores, que pueden volver a emitirse al guardar la revisión del perito.
 MODELS = {
     "synthesis_gan": ("Síntesis GAN", "Rostros generados por completo (StyleGAN)"),
     "faceswap_dfdc": ("Face swap", "Intercambio de rostro en video (DFDC)"),
@@ -68,6 +68,7 @@ MODELS = {
     "face_forgery": ("Rostro manipulado", "Intercambio o reanimación del rostro"),
     "face_synthesis": ("Rostro sintético", "Rostros generados por completo"),
     "temporal_trace": ("Rastro temporal", "Cadencia de los generadores entre fotogramas"),
+    "content_generated": ("Contenido generado", "Rasgos de los generadores en los fotogramas"),
     "lip_sync": ("Labios y voz", "Desajuste entre la boca y el audio"),
 }
 

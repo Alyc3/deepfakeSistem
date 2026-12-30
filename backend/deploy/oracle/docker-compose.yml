@@ -18,7 +18,7 @@ services:
     env_file: ../../.env
     environment:
       PORT: "8000"
-      # La API analiza en su propio proceso: los modelos se cargan una sola vez (~8 GB, leídos
+      # La API analiza en su propio proceso: los modelos se cargan una sola vez (~7 GB, leídos
       # del disco según hacen falta). Un worker aparte duplicaría la memoria de trabajo.
       INFERENCE_MODE: local
       OMP_NUM_THREADS: "${THREADS:-4}"

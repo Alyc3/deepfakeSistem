@@ -5,7 +5,7 @@
 # y también setup.sh al final de la preparación inicial. A mano, desde backend/:
 #   bash deploy/oracle/deploy.sh
 #
-# Solo se reconstruyen las capas que cambiaron: los modelos (~8 GB) quedan en caché
+# Solo se reconstruyen las capas que cambiaron: los modelos (~7 GB) quedan en caché
 # mientras no cambien requirements.txt ni scripts/fetch_models.py.
 set -euo pipefail
 cd "$(dirname "$0")/../.."          # → backend/

@@ -12,7 +12,7 @@ import time
 import cv2
 import numpy as np
 
-from app import explain, face_forgery_model, lip_sync_model, scene_model, temporal_trace_model
+from app import content_model, explain, face_forgery_model, lip_sync_model, scene_model
 from app.fusion import CAVEAT_LIPS, DETECTORS, FACE_DETECTORS, FACE_FRAMES, LIPS_APART, SCENE_FRAMES, logit, spread, video_signals
 from app.preprocessing import expand_box, largest_face
 
@@ -26,7 +26,7 @@ def available_detectors() -> tuple[str, ...]:
     """Detectores cuyos pesos están en disco."""
     present = {
         **{key: face_forgery_model.available(key) for key in FACE_DETECTORS},
-        "temporal_trace": temporal_trace_model.available(),
+        "content_generated": content_model.available(),
         "lip_sync": lip_sync_model.available(),
         "scene_generated": scene_model.available(),
     }
@@ -39,19 +39,19 @@ def preload(detectors) -> None:
         if key in FACE_DETECTORS:
             face_forgery_model.load(key)
         else:
-            {"temporal_trace": temporal_trace_model, "lip_sync": lip_sync_model, "scene_generated": scene_model}[key].load()
+            {"content_generated": content_model, "lip_sync": lip_sync_model, "scene_generated": scene_model}[key].load()
 
 
-def measure(frames, moments, detectors, notify=None, keep=None, data=None) -> dict:
+def measure(frames, clip, detectors, notify=None, keep=None, data=None) -> dict:
     """Lecturas crudas de cada detector.
 
-    frames y moments son los de preprocessing.read_video: [(imagen, segundo)] y, solo
-    para el detector temporal, [(imágenes, segundo)]. data: el archivo de video, que el
+    frames y clip son los de preprocessing.read_video: [(imagen, segundo)] y, solo para el
+    detector de contenido generado, (imágenes, segundo). data: el archivo de video, que el
     detector de labios y voz necesita para oír el audio. notify(etapa, actual, total,
-    segundo) informa del avance; las etapas son "face", "temporal", "lips" y "scene".
+    segundo) informa del avance; las etapas son "face", "content", "lips" y "scene".
     keep: dict donde guardar las activaciones con que se dibujan los mapas de calor.
 
-    Devuelve `readings` {clave: [valor, …]}, `indices` {clave: [fotograma o momento, …]},
+    Devuelve `readings` {clave: [valor, …]}, `indices` {clave: [fotograma, …]},
     `faces` (un dict por fotograma con rostro), `seconds` (coste por detector) y
     `failed` {clave: fotogramas que dieron error}, para no confundirlo con "sin señal".
     """
@@ -97,10 +97,8 @@ def measure(frames, moments, detectors, notify=None, keep=None, data=None) -> di
                 return value
             record(key, list(aligned.items()), read_face, "face", order * len(aligned), len(facial) * len(aligned))
 
-    if "temporal_trace" in detectors:
-        moments = moments or []
-        record("temporal_trace", [(k, images) for k, (images, _second) in enumerate(moments)],
-               lambda _k, images: temporal_trace_model.score(images), "temporal", source=moments)
+    if "content_generated" in detectors:
+        record("content_generated", [(0, clip[0])] if clip else [], lambda _i, images: content_model.score(images), "content", source=[clip])
 
     if "lip_sync" in detectors:
         record("lip_sync", [(0, data)] if data else [], lambda _i, video: lip_sync_model.score(video), "lips", source=[(None, None)])
@@ -120,10 +118,10 @@ def measure(frames, moments, detectors, notify=None, keep=None, data=None) -> di
     return {"readings": readings, "indices": indices, "faces": faces, "seconds": seconds, "failed": failed}
 
 
-def predict(frames, moments, fusion, notify=None, data=None) -> dict:
+def predict(frames, clip, fusion, notify=None, data=None) -> dict:
     """Dictamen del video, con sus señales y mapas de calor."""
     keep = {}
-    measured = measure(frames, moments, fusion.detectors, notify, keep, data)
+    measured = measure(frames, clip, fusion.detectors, notify, keep, data)
     readings, indices = measured["readings"], measured["indices"]
     signals = video_signals(readings)
     label, confidence, caveat = fusion.verdict(signals)
