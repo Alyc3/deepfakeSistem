@@ -1,16 +1,16 @@
-# Prueba completa en el equipo con GPU
+# Evaluar y calibrar en un equipo con GPU
 
-Órdenes para **CMD** en Windows, listas para copiar y pegar. La prueba mide lo que falta para
-recalibrar el sistema: el detector de **labios y voz** (imagen y audio), **4 momentos** por
-video y el rendimiento de TwinD con su programa oficial.
+Órdenes para **CMD** en Windows, listas para copiar y pegar. Sirven para medir el sistema con
+videos nuevos y, si conviene, volver a calibrarlo.
 
 Para instalar la aplicación, ver el [README principal](../README.md). Para saber qué hace
-cada detector, [models/README.md](models/README.md).
+cada detector y con qué resultados, [models/README.md](models/README.md).
 
 ## Antes de empezar
 
-- Una tarjeta NVIDIA (probado para 6 GB), Python 3.11 o superior, Git y unos 25 GB libres.
-- La carpeta de videos copiada en el equipo, con `Real`, `Fake` y `manifiesto.csv` dentro.
+- Una tarjeta NVIDIA (probado con 6 GB), Python 3.11 o superior, Git y unos 25 GB libres.
+- Una carpeta con los videos en dos subcarpetas, `Real` y `Fake`. Hacen falta 10 de cada una como
+  mínimo; el ajuste vigente usa 200.
 - Una cuenta de Hugging Face que haya aceptado las
   [condiciones de TwinD](https://huggingface.co/yermandy/TwinD).
 
@@ -19,8 +19,7 @@ cada detector, [models/README.md](models/README.md).
 **Si ya tienes la carpeta `deepfakeSistem`**, abre CMD dentro de ella:
 
 ```bat
-git fetch
-git checkout mejora-deteccion
+git checkout main
 git pull
 cd backend
 .venv\Scripts\activate
@@ -29,7 +28,7 @@ cd backend
 **Si no la tienes:**
 
 ```bat
-git clone -b mejora-deteccion https://github.com/Alyc3/deepfakeSistem.git
+git clone https://github.com/Alyc3/deepfakeSistem.git
 cd deepfakeSistem\backend
 python -m venv .venv
 .venv\Scripts\activate
@@ -39,16 +38,16 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 ## Paso 2. Instalar
 
 ```bat
-pip install -r requirements.txt imageio tqdm
+pip install -r requirements.txt
 hf auth login
 python scripts/fetch_models.py
-git clone https://github.com/yermandy/TwinD.git twind_oficial
-git -C twind_oficial checkout c9aac5c3af37aac27a07cb69389cba20d68698ba
 ```
 
 `hf auth login` solo hace falta la primera vez. `fetch_models.py` descarga únicamente los
-modelos que falten: unos 8 GB si no hay ninguno, 55 MB si solo falta el de labios y voz. Si
-`twind_oficial` ya existe, el `git clone` avisa y no pasa nada.
+modelos que falten (unos 7 GB si no hay ninguno).
+
+> **No cambies las versiones de `requirements.txt`.** Con otra versión de OpenCV, algunos videos se
+> decodifican con otros colores y las lecturas dejan de ser comparables con las de la calibración.
 
 Comprueba que se usará la tarjeta gráfica. Debe responder `True`:
 
@@ -64,52 +63,43 @@ Cambia la ruta por la tuya. Si cierras la ventana de CMD, hay que repetirlo:
 set VIDEOS=D:\CertiFace_videos
 ```
 
-## Paso 4. Prueba corta
+## Paso 4. Medir
+
+Primero una prueba corta, con 2 videos por clase:
 
 ```bat
-python -m scripts.experimento_deteccion --data "%VIDEOS%" --limite 1
+python -m scripts.evaluate_videos --data "%VIDEOS%" --out resultados_eval_nuevos --limite 2
 ```
 
-Pasa 8 videos por cada parte. Revisa tres cosas:
-
-- Cada modelo dice si usa la tarjeta gráfica (`cuda`) o el procesador (`cpu`). Si aparece un
-  `AVISO`, cierra los programas que usen la gráfica y repite la orden.
-- TwinD debe decir `correcto` al compararse con las puntuaciones que publican sus autores.
-- Los segundos por video sirven para estimar cuánto durará la prueba completa.
-
-## Paso 5. Prueba completa
+Si termina sin errores, la medición completa:
 
 ```bat
-python -m scripts.experimento_deteccion --data "%VIDEOS%"
+python -m scripts.evaluate_videos --data "%VIDEOS%" --out resultados_eval_nuevos
 ```
 
-Tarda varias horas: conviene dejarla de noche. **Si se corta o algún video da error, repite la
-misma orden:** sigue donde se quedó. Hace cinco partes, primero las imprescindibles:
+**Si se corta o algún video da error, repite la misma orden:** sigue donde se quedó.
 
-| Parte | Qué mide |
-|---|---|
-| `labios` | Si la boca acompaña a la voz (SyncNet) |
-| `temporal` | 4 momentos por video con el detector temporal |
-| `peav` | Candidato moderno de imagen y audio: PE-AV (Meta, 2026) |
-| `oficial` | TwinD con el programa de sus autores, cambiando una pieza cada vez |
-| `originales` | TwinD con los archivos sin recodificar: descarga unos 4 GB y los va borrando |
+## Paso 5. Ajustar sin repetir personas
 
-Para repetir solo alguna:
+Si una persona sale en varios videos, las cifras del paso anterior son optimistas. Para evitarlo hace
+falta un `manifiesto.csv` con las columnas `sha256` y `persona`:
 
 ```bat
-python -m scripts.experimento_deteccion --data "%VIDEOS%" --partes labios,temporal
+python -m scripts.fit_fusion --senales resultados_eval_nuevos/senales.jsonl --manifiesto "%VIDEOS%\manifiesto.csv"
 ```
 
-## Paso 6. Guardar los resultados
+En `resultados_eval_nuevos` quedan las métricas (`resumen.json`), el dictamen de cada video
+(`predicciones.csv`) y el ajuste (`fusion.json`).
 
-Esta orden crea `resultados.zip` en `backend`, con todo lo que hay que devolver:
+## Paso 6. Publicar el ajuste
+
+Solo si mejora al vigente, cuyas cifras están en [models/README.md](models/README.md#fusión-calibrada):
 
 ```bat
-tar -a -c -f resultados.zip resultados_eval_experimento
+copy resultados_eval_nuevos\fusion.json models\fusion.json
 ```
 
-> **No fusiones `mejora-deteccion` con `main` todavía.** Primero hay que recalibrar
-> `models/fusion.json` con estos resultados.
+Al subir ese archivo a `main`, el sistema se despliega solo.
 
 ## Si algo falla
 
@@ -117,13 +107,4 @@ tar -a -c -f resultados.zip resultados_eval_experimento
 |---|---|
 | `torch.cuda.is_available()` responde `False` | `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu126` |
 | Error 401 o 403 al descargar TwinD | Acepta sus condiciones en la web con tu cuenta y repite `hf auth login` |
-| `CUDA out of memory` | Cierra otros programas y repite la orden: reintenta solo los videos que fallaron |
-| `PE-AV no se pudo cargar y se omite` | Corregido el 30/12/2026. Ejecuta `git pull` y repite solo esa parte: `python -m scripts.experimento_deteccion --data "%VIDEOS%" --partes peav` |
-| `El programa oficial no reproduce las puntuaciones` | Las tres primeras partes ya están guardadas. Envía el mensaje |
-
-## Cómo leer la tabla final
-
-Al terminar aparece una tabla de **AUC** por generador: 0,5 es acertar al azar y 1 es separar
-siempre los reales de los falsos. En `labios y voz` es normal un valor bajo frente a los
-avatares, porque van mejor sincronizados que muchas personas reales. Esa señal sirve para los
-demás falsos y se combina con el resto.
+| `fallaron detectores (¿memoria?)` | Cierra otros programas y repite la orden: reintenta solo los videos que fallaron |

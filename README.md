@@ -71,7 +71,7 @@ consulta el `job_id` hasta obtener el resultado.
 │  │ domain/   reglas del   │  │         │   └──────────┬──────────┘    │
 │  │           peritaje     │  │  JSON   │   ┌──────────┴──────────┐    │
 │  ├────────────────────────┤◄─┼─────────│   │ video_analysis.py   │    │
-│  │ infrastructure/        │  │         │   │ 4 detectores+fusión │    │
+│  │ infrastructure/        │  │         │   │ 5 detectores+fusión │    │
 │  │   fetch · localStorage │  │         │   └─────────────────────┘    │
 │  └────────────────────────┘  │         │                              │
 └──────────────────────────────┘         └──────────────────────────────┘
@@ -90,7 +90,7 @@ deepfakeSistem/
 │   │   ├── video_analysis.py  # Orquestación: lecturas, dictamen y mapas
 │   │   ├── fusion.py          # De las señales al dictamen (models/fusion.json)
 │   │   ├── face_forgery_model.py   # Rostro manipulado (GenD) y sintético (TwinD)
-│   │   ├── temporal_trace_model.py # Rastro temporal (CaDet)
+│   │   ├── content_model.py   # Contenido generado (CaDet, rama de contenido)
 │   │   ├── lip_sync_model.py  # Labios y voz: imagen y audio (SyncNet)
 │   │   ├── scene_model.py     # Escena generada (SigLIP2 + DINOv2)
 │   │   ├── detector_runtime.py # Carga de pesos mapeados desde el disco
@@ -106,14 +106,13 @@ deepfakeSistem/
 │   ├── scripts/
 │   │   ├── fetch_models.py    # Reconstruye los pesos no versionados
 │   │   ├── evaluate_videos.py # Mide los detectores sobre videos etiquetados
-│   │   ├── experimento_deteccion.py # Prueba completa de las mejoras (backend/README.md)
 │   │   └── fit_fusion.py      # Ajusta la fusión y calcula sus métricas
 │   ├── models/                # Ver models/README.md (catálogo y procedimiento)
 │   │   ├── fusion.json                   # Pesos y umbrales calibrados
 │   │   ├── Detector_Facial_YuNet.onnx    # Detección facial (227 KB)
 │   │   ├── Detector_De_Rostro_Manipulado.safetensors  # 1,3 GB
 │   │   ├── Detector_De_Rostro_Sintetico.safetensors   # 1,3 GB
-│   │   ├── Detector_Temporal/            # 2,4 GB
+│   │   ├── Detector_De_Contenido_Generado.safetensors # 1,2 GB
 │   │   ├── Detector_De_Labios_Y_Voz.safetensors       # 55 MB
 │   │   └── Sonda_De_Escena_Generada/     # 2,9 GB
 │   └── requirements.txt
@@ -210,7 +209,7 @@ grande, principalmente por PyTorch y sus bibliotecas CUDA.
 
 ### 4. Descargar los pesos grandes
 
-Los cinco detectores (~8 GB en total) **no se versionan en git** por el límite
+Los cinco detectores (~7 GB en total) **no se versionan en git** por el límite
 de 100 MB por archivo de GitHub. Un script los descarga de sus fuentes oficiales y les aplica las
 mismas conversiones documentadas:
 
@@ -398,19 +397,15 @@ aprendidos de videos etiquetados (`backend/models/fusion.json`):
 |---|---|---|---|
 | **Rostro manipulado** (GenD) | `face_forgery` | Intercambio o reanimación del rostro | 12 rostros alineados |
 | **Rostro sintético** (TwinD) | `face_synthesis` | Rostros generados por completo | Los mismos 12 rostros |
-| **Rastro temporal** (CaDet) | `temporal_trace` | La cadencia que dejan los generadores entre fotogramas | 4 momentos de 1 segundo |
+| **Contenido generado** (CaDet) | `content_generated` | Rasgos de los generadores de video en cada fotograma | 8 fotogramas de un segundo, en el centro |
 | **Labios y voz** (SyncNet) | `lip_sync` | Si el movimiento de la boca acompaña a la voz | El tramo de 8 segundos con más voz |
 | **Escena generada** (SigLIP2 + DINOv2) | `scene_generated` | Rastros de generación en el encuadre completo | 3 encuadres |
-
-> **Labios y voz está pendiente de calibrar.** Solo se ejecutan los detectores que tienen peso en
-> `fusion.json`, y este lo recibirá con la [prueba completa](backend/README.md). Las cifras de
-> abajo son las del ajuste vigente, con los otros cuatro.
 
 La probabilidad conjunta decide: por encima de `fake_above` es **MANIPULADO**, por debajo
 de `real_below` es **REAL** y, entre ambos umbrales, **INDICIOS**: el sistema solo se
 pronuncia donde alcanza el 90 % de precisión sobre los videos de calibración. En ellos,
-acierta el 89,5 % de las veces en que se pronuncia (IC 95 %: 84,7–93,5) y lo hace en el
-52,3 % de los videos.
+acierta el 90,5 % de las veces en que se pronuncia (IC 95 %: 86,9–93,7) y lo hace en el
+68,5 % de los videos.
 
 Los modelos anteriores (síntesis GAN, face swap de DFDC, difusión facial) y el análisis de
 fotografías se retiraron el 2026-12-28; el motivo y las mediciones están en
@@ -422,7 +417,7 @@ fotografías se retiraron el 2026-12-28; el motivo y las mediciones están en
 python -m scripts.evaluate_videos --data RUTA    # RUTA contiene Real/ y Fake/
 ```
 
-La prueba completa de las mejoras en curso, paso a paso y con las órdenes para copiar, está en
+La guía paso a paso para otro equipo, con las órdenes para copiar, está en
 [backend/README.md](backend/README.md).
 
 ---
@@ -485,8 +480,8 @@ localiza el rostro más grande y sus cinco puntos, con los que `face_forgery_mod
 endereza como en el entrenamiento de los detectores.
 
 **Extracción.** `read_video` toma en una sola pasada hasta 24 fotogramas repartidos por
-**todo** el video, aunque el contenedor declare mal su duración, y 4 momentos de un segundo
-para el detector temporal. El audio lo lee aparte `lip_sync_model`, con PyAV. Si OpenCV no puede decodificar el video, el endpoint responde
+**todo** el video, aunque el contenedor declare mal su duración, y un segundo del centro
+para el detector de contenido generado. El audio lo lee aparte `lip_sync_model`, con PyAV. Si OpenCV no puede decodificar el video, el endpoint responde
 **422** con la causa.
 
 ---
@@ -704,14 +699,14 @@ es `completed` (con el resultado) o `failed`.
 ## Limitaciones conocidas
 
 - **Generalización.** Con un generador que no vio al calibrarse, el sistema rinde
-  de forma desigual: AUC de 0,66 a 0,96 según cuál. Los generadores futuros
+  de forma desigual: AUC de 0,59 a 0,98 según cuál. Los generadores futuros
   pueden escapar, y conviene recalibrar cuando aparezcan. Es la carrera
   armamentística documentada del campo, no una peculiaridad de este proyecto;
   la aplicación muestra este aviso junto a cada resultado.
 - **Espera un rostro.** Si YuNet no encuentra ninguno, el dictamen se apoya solo
-  en el encuadre y el detector temporal, lo advierte y marca `faces_detected: 0`.
+  en el encuadre y el contenido, lo advierte y marca `faces_detected: 0`.
 - **Muestreo limitado.** Se extraen hasta 24 fotogramas repartidos y se leen 12
-  rostros y 3 encuadres; el detector temporal ve 4 momentos de un segundo. Una
+  rostros y 3 encuadres; el de contenido ve un segundo y el de labios y voz, ocho. Una
   manipulación breve puede quedar fuera.
 - **Sensibilidad a la compresión.** Recompresiones fuertes del video alteran
   los artefactos que el modelo usa como señal y pueden sesgar el veredicto en
@@ -736,5 +731,5 @@ es `completed` (con el resultado) o `failed`.
 | «Solo se admiten videos» (HTTP 415) | El archivo no es MP4, MOV, AVI, MKV ni WebM. Las fotografías no se analizan. |
 | Muchos videos quedan en INDICIOS | El sistema solo se pronuncia donde alcanza la precisión exigida al calibrar (`--precision` de `scripts/fit_fusion.py`). Bajarla da más dictámenes y más errores. |
 | El video no se puede decodificar (HTTP 422) | El códec no lo soporta OpenCV. Recodifica a MP4/H.264, por ejemplo: `ffmpeg -i entrada -c:v libx264 -crf 23 salida.mp4`. |
-| El análisis de un video tarda | En CPU son varios minutos: 24 lecturas de rostro, 4 momentos y 3 encuadres. La interfaz espera hasta 15 minutos. |
+| El análisis de un video tarda | En CPU son varios minutos: 24 lecturas de rostro, una de contenido, una de labios y voz y 3 encuadres. La interfaz espera hasta 15 minutos. |
 | La vista previa aparece en blanco | El formato del contenedor de video no lo soporta el navegador (por ejemplo, ciertos `.mkv`). El análisis sigue funcionando: la vista previa y la inferencia son independientes. |

@@ -161,8 +161,8 @@ su propietario y expediente, ambos hashes y los bytes recuperados. El decodifica
 recibe únicamente los bytes de la copia de trabajo. No se abre una URI de R2 con
 `open()` ni se acepta una ruta local arbitraria almacenada en la BD.
 
-El motor localiza el rostro principal con YuNet y combina cuatro detectores: rostro
-manipulado, rostro sintético, rastro temporal y escena generada. Solo se admiten videos,
+El motor localiza el rostro principal con YuNet y combina cinco detectores: rostro
+manipulado, rostro sintético, contenido generado, labios y voz, y escena generada. Solo se admiten videos,
 de los que se muestrean hasta 24 fotogramas. La ejecución se serializa para evitar que solicitudes
 concurrentes mezclen el estado de YuNet y las capturas de activaciones XAI.
 
