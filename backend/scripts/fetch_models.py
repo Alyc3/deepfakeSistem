@@ -169,7 +169,9 @@ def fetch_lips():
         data = response.read()
     if hashlib.sha256(data).hexdigest() != SYNCNET[1]:
         raise RuntimeError("los pesos de SyncNet no son los auditados")
-    state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    # Formato anterior a PyTorch 1.6, que algunas versiones no abren con weights_only=True. La huella
+    # comprobada arriba garantiza que es el archivo auditado, que solo contiene tensores.
+    state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=False)
     tmp = target.with_suffix(".download")
     save_file({k: v.contiguous().clone() for k, v in state.items()}, tmp)
     tmp.replace(target)
