@@ -224,12 +224,17 @@ class Perception:
 
     def __init__(self):
         import torch
-        from transformers import PeAudioVideoModel, PeAudioVideoProcessor
+        from transformers import PeAudioVideoConfig, PeAudioVideoModel, PeAudioVideoProcessor
 
         self.torch = torch
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.dtype = torch.bfloat16 if self.device == "cuda" else torch.float32
-        model = PeAudioVideoModel.from_pretrained(PEAV, dtype=self.dtype)
+        config = PeAudioVideoConfig.from_pretrained(PEAV)
+        vision = config.audio_video_config.video_config.vision_config
+        # El modelo guarda el tamaño de su salida como num_classes (1024), pero transformers lee
+        # num_labels y, si no está, supone 2: los pesos no encajan y la carga falla.
+        vision.num_labels = vision.num_classes
+        model = PeAudioVideoModel.from_pretrained(PEAV, config=config, dtype=self.dtype)
         for part in (model, model.audio_model, model.video_model):   # el codificador de texto no se usa
             part.text_model = None
         self.model = model.to(self.device).eval()

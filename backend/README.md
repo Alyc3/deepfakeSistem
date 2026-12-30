@@ -118,7 +118,7 @@ tar -a -c -f resultados.zip resultados_eval_experimento
 | `torch.cuda.is_available()` responde `False` | `pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu126` |
 | Error 401 o 403 al descargar TwinD | Acepta sus condiciones en la web con tu cuenta y repite `hf auth login` |
 | `CUDA out of memory` | Cierra otros programas y repite la orden: reintenta solo los videos que fallaron |
-| `PE-AV no se pudo cargar y se omite` | Las demás partes siguen. Repite la orden al final; si vuelve a ocurrir, envía el mensaje |
+| `PE-AV no se pudo cargar y se omite` | Corregido el 30/12/2026. Ejecuta `git pull` y repite solo esa parte: `python -m scripts.experimento_deteccion --data "%VIDEOS%" --partes peav` |
 | `El programa oficial no reproduce las puntuaciones` | Las tres primeras partes ya están guardadas. Envía el mensaje |
 
 ## Cómo leer la tabla final
