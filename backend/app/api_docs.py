@@ -9,8 +9,8 @@ from app.schemas import ErrorResponse, ValidationErrorResponse
 
 API_DESCRIPTION = """
 API del motor forense de **CertiFace**: recibe videos, los preserva
-con cadena de custodia (ISO/IEC 27037), detecta manipulaciones con cuatro
-modelos de visión y emite un dictamen pericial firmado en PDF.
+con cadena de custodia (ISO/IEC 27037), detecta manipulaciones con cinco
+detectores de imagen y audio y emite un dictamen pericial firmado en PDF.
 
 ## Acceso y permisos
 
