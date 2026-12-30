@@ -35,7 +35,8 @@ export function verdictOf(prediction: string | undefined): VerdictPresentation {
 export const MODEL_NAMES: Record<string, string> = {
   face_forgery: "ROSTRO",
   face_synthesis: "ROSTRO SINTÉTICO",
-  temporal_trace: "RASTRO TEMPORAL",
+  content_generated: "CONTENIDO GENERADO",
+  lip_sync: "LABIOS Y VOZ",
   scene_generated: "ESCENA",
 };
 

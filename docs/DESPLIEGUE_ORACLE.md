@@ -65,7 +65,7 @@ se detiene y sigue funcionando la versión anterior.
    cd ~/certiface && bash deploy/oracle/setup.sh
    ```
    Instala Docker, abre 80/443, fija el dominio `<ip-con-guiones>.sslip.io` y
-   hace el primer despliegue (30-50 min: descarga ~8 GB de modelos).
+   hace el primer despliegue (30-50 min: descarga ~7 GB de modelos).
 
 Después, todo despliegue lo hace GitHub Actions.
 

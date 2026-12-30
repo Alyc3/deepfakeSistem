@@ -14,7 +14,7 @@ if HAS_MODELS:
     import torch
     from PIL import Image
 
-    from app import face_forgery_model, preprocessing, scene_model, temporal_trace_model, video_analysis
+    from app import content_model, face_forgery_model, preprocessing, scene_model, video_analysis
     from app.detector_runtime import load_mapped
     from app.fusion import Fusion
     from scripts import evaluate_videos, fetch_models
@@ -45,7 +45,7 @@ class SamplingTests(unittest.TestCase):
 
     def test_frames_cover_the_whole_video(self):
         for total in (10, 47, 71, 100):
-            frames = preprocessing.extract_frames(video(total))
+            frames, _ = preprocessing.read_video(video(total))
             self.assertEqual(len(frames), min(total, 24))
             self.assertLessEqual(shown(frames[0][0]), 1)
             self.assertAlmostEqual(shown(frames[-1][0]), total - 1, delta=1)
@@ -63,14 +63,26 @@ class SamplingTests(unittest.TestCase):
                 def __getattr__(self, name):
                     return getattr(self._cap, name)
             with mock.patch.object(preprocessing.cv2, "VideoCapture", Liar):
-                frames = preprocessing.extract_frames(video(90))
+                frames, clip = preprocessing.read_video(video(90))
             self.assertEqual(len(frames), 24, declared)
             self.assertAlmostEqual(shown(frames[-1][0]), 89, delta=1)
+            self.assertEqual(shown(clip[0][0]), 45)
 
-    def test_clip_is_consecutive_and_garbage_is_empty(self):
-        self.assertEqual([shown(f) for f in preprocessing.extract_clip(video(40), 5)], [0, 1, 2, 3, 4])
-        self.assertEqual(preprocessing.extract_frames(b"no es un video"), [])
-        self.assertEqual(preprocessing.extract_clip(b"no es un video"), [])
+    def test_the_clip_takes_every_fourth_frame_from_the_middle(self):
+        self.assertEqual(preprocessing.clip_indices(31), list(range(0, 31, 4)))
+        self.assertEqual(preprocessing.clip_indices(40), list(range(9, 40, 4)))      # el centro no cabría
+        self.assertEqual(preprocessing.clip_indices(3000), list(range(1500, 1531, 4)))
+        for total in range(1, 200):
+            clip = preprocessing.clip_indices(total)
+            self.assertEqual(len(clip), 8)
+            self.assertTrue(0 <= clip[0] <= clip[-1] < total)
+        self.assertEqual(preprocessing.clip_indices(0), [])
+
+    def test_the_clip_is_read_with_its_second_and_garbage_is_empty(self):
+        _, (images, second) = preprocessing.read_video(video(125))
+        self.assertEqual([shown(f) for f in images], list(range(62, 91, 4)))
+        self.assertEqual(second, 6.2)
+        self.assertEqual(preprocessing.read_video(b"no es un video"), ([], None))
 
 
 @unittest.skipUnless(HAS_MODELS, "requiere torch, timm y OpenCV")
@@ -86,26 +98,26 @@ class DetectorInputTests(unittest.TestCase):
         np.testing.assert_allclose(placed / face.width, (template + 0.15) / 1.3, atol=0.01)
         self.assertIsNone(face_forgery_model.align(Image.new("RGB", (64, 48)), np.zeros((5, 2), np.float32)))
 
-    def test_temporal_clip_takes_every_fourth_frame(self):
-        clip = [Image.new("RGB", (320, 180), (i * 8,) * 3) for i in range(31)]
-        frames = temporal_trace_model.clip_frames(clip)
-        self.assertEqual(frames.shape, (8, 256, 256, 3))
-        np.testing.assert_allclose(frames.mean((1, 2, 3)), [i * 8 for i in range(0, 31, 4)], atol=1.5)
-        self.assertEqual(temporal_trace_model.clip_frames(clip[:5]).shape, (8, 256, 256, 3))
+    def test_content_frames_are_square_and_keep_their_order(self):
+        frames = content_model.prepare([Image.new("RGB", (320, 180), (i * 30,) * 3) for i in range(8)])
+        self.assertEqual(frames.shape, (8, 3, 224, 224))
+        levels = (frames * content_model._STD + content_model._MEAN).mean((1, 2, 3)) * 255
+        np.testing.assert_allclose(levels, [i * 30 for i in range(8)], atol=1.5)
+
+    def test_content_is_read_once_and_its_second_is_reported(self):
+        clip, seen = ([Image.new("RGB", (64, 48))] * 8, 31.2), []
+        with mock.patch.object(content_model, "score", return_value=1.5) as score:
+            measured = video_analysis.measure([], clip, ("content_generated",), lambda *a: seen.append(a))
+            nothing = video_analysis.measure([], None, ("content_generated",))
+        score.assert_called_once_with(clip[0])
+        self.assertEqual((measured["readings"], seen), ({"content_generated": [1.5]}, [("content", 1, 1, 31.2)]))
+        self.assertEqual(nothing["readings"], {"content_generated": []})
 
     def test_adapters_are_merged_into_plain_weights(self):
         torch.manual_seed(0)
         qkv, proj = torch.randn(18, 6), torch.randn(6, 6)
         base = {"blocks.0.attn.qkv.weight": qkv, "blocks.0.attn.proj.weight": proj}
         down, up = torch.randn(2, 6), torch.randn(18, 2)
-        prefix = "vision.base_model.model.blocks.0.attn.qkv."
-        lora = {f"{prefix}lora_A.default.weight": down, f"{prefix}lora_B.default.weight": up, "head.1.weight": torch.ones(1)}
-        merged = fetch_models.merge_artifact(base, lora)
-        x = torch.randn(4, 6)
-        torch.testing.assert_close(x @ merged["vision.blocks.0.attn.qkv.weight"].T, x @ qkv.T + 2 * (x @ down.T @ up.T))
-        with self.assertRaises(RuntimeError):
-            fetch_models.merge_artifact(base, {**lora, "vision.otro.lora_A.default.weight": down})
-
         scene = {"siglip.base_model.model.vision_model.encoder.q_proj.base_layer.weight": qkv,
                  "siglip.base_model.model.vision_model.encoder.q_proj.base_layer.bias": torch.ones(18),
                  "siglip.base_model.model.vision_model.encoder.q_proj.lora_A.default.weight": down,
@@ -124,10 +136,10 @@ class DetectorInputTests(unittest.TestCase):
             u, s, v = torch.linalg.svd(weight)
             block = f"backbone.blocks.0.attn.{name}"
             residuals |= {f"{block}.U_residual": u[:, 5:], f"{block}.S_residual": s[5:], f"{block}.V_residual": v[5:]}
-        same = fetch_models.merge_semantic(base, residuals)     # residuo sin entrenar: pesos intactos
+        same = fetch_models.merge_content(base, residuals)     # residuo sin entrenar: pesos intactos
         torch.testing.assert_close(same["backbone.blocks.0.attn.qkv.weight"], qkv, atol=1e-5, rtol=1e-5)
         residuals["backbone.blocks.0.attn.proj.S_residual"] = torch.zeros(1)
-        smaller = fetch_models.merge_semantic(base, residuals)["backbone.blocks.0.attn.proj.weight"]
+        smaller = fetch_models.merge_content(base, residuals)["backbone.blocks.0.attn.proj.weight"]
         self.assertEqual(int(torch.linalg.matrix_rank(smaller, atol=1e-4)), 5)
 
 
@@ -167,16 +179,17 @@ class WorkflowTests(unittest.TestCase):
         from app.forensic_workflow import run_inference
         events = []
 
-        def predict(frames, clip, fusion, notify):
+        def predict(frames, clip, fusion, notify, data):
             notify("face", 13, 24, 2.0)
-            notify("temporal", 1, 1, 0.0)
+            notify("content", 1, 1, 31.2)
             notify("scene", 1, 3, None)
-            return {"frames": len(frames), "clip": len(clip)}
+            return {"frames": len(frames), "clip": len(clip[0])}
         with mock.patch.object(video_analysis, "predict", predict):
             result = run_inference(video(40), lambda stage, message, **options: events.append((stage, message, options)))
-        self.assertEqual(result, {"frames": 24, "clip": 31})
+        self.assertEqual(result, {"frames": 24, "clip": 8})
         self.assertEqual([e[0] for e in events], ["extracting", "inference", "inference", "inference", "scene"])
         self.assertEqual(events[2][1], "Rostro 13/24 · buscando manipulación o síntesis · 2.0 s")
+        self.assertEqual(events[3][1], "Contenido del video · buscando rasgos de los generadores · 31.2 s")
         self.assertEqual(len({e[2]["event_id"] for e in events[2:]}), 3)
 
 
@@ -223,7 +236,7 @@ class PredictTests(unittest.TestCase):
                 (data / label / "v.avi").write_bytes(video(30))
             asked = []
 
-            def measure(frames, clip, detectors):
+            def measure(frames, clip, detectors, data):
                 asked.append(detectors)
                 return {"readings": {k: [1.0] for k in detectors}, "indices": {k: [0] for k in detectors},
                         "seconds": {k: 1 for k in detectors}, "faces": [], "failed": {}}

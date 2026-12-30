@@ -12,7 +12,8 @@ import type { Prediction } from "./verdict";
 export interface ModelSignals {
   face_forgery?: number;
   face_synthesis?: number;
-  temporal_trace?: number;
+  content_generated?: number;
+  lip_sync?: number;
   scene_generated?: number;
   [key: string]: number | undefined;
 }
@@ -86,7 +87,8 @@ export const lacksFace = (result: AnalysisResult): boolean =>
 export const MODEL_SEQUENCE: ReadonlyArray<keyof ModelSignals & string> = [
   "face_forgery",
   "face_synthesis",
-  "temporal_trace",
+  "content_generated",
+  "lip_sync",
   "scene_generated",
 ];
 

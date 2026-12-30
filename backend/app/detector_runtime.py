@@ -39,8 +39,8 @@ def load_mapped(build, state: dict, device: torch.device) -> nn.Module:
     """Construye el modelo y le asigna sus pesos sin copiarlos.
 
     `state` viene de safetensors: en CPU los pesos son el propio archivo mapeado desde el
-    disco. El sistema puede soltar esa memoria y volver a leerla, así que los cuatro
-    detectores (unos 8 GB) conviven en la VM de 12 GB. Crear antes el modelo con pesos al
+    disco. El sistema puede soltar esa memoria y volver a leerla, así que los cinco
+    detectores (unos 7 GB) conviven en la VM de 12 GB. Crear antes el modelo con pesos al
     azar ocuparía otro tanto, y el gestor de memoria de PyTorch en ARM no lo devuelve.
     """
     with _weightless():

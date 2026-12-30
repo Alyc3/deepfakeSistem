@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from app.fusion import CAVEAT_INCONCLUSIVE, CAVEAT_NO_FACE, Fusion, load, video_signals
+from app.fusion import CAVEAT_INCONCLUSIVE, CAVEAT_NO_FACE, DETECTORS, Fusion, load, video_signals
 from scripts import fit_fusion as F
 
 
@@ -22,23 +22,23 @@ class FusionTests(unittest.TestCase):
         self.assertEqual(signals["face_synthesis"], 3.0)
         self.assertIsNone(signals["face_forgery"])                 # sin rostro: ausente, no cero
         self.assertAlmostEqual(signals["scene_generated"], 0.0)
-        self.assertNotIn("temporal_trace", signals)
+        self.assertNotIn("content_generated", signals)
         self.assertNotIn("otro", signals)                          # lecturas de un detector retirado
 
     def test_verdict_uses_both_thresholds(self):
-        fusion = fitted(temporal_trace=1.0)
-        self.assertEqual(fusion.verdict({"temporal_trace": 3.0})[0], "Fake")
-        label, confidence, note = fusion.verdict({"temporal_trace": -3.0})
+        fusion = fitted(content_generated=1.0)
+        self.assertEqual(fusion.verdict({"content_generated": 3.0})[0], "Fake")
+        label, confidence, note = fusion.verdict({"content_generated": -3.0})
         self.assertEqual((label, note), ("Real", None))
         self.assertGreater(confidence, 90)
-        self.assertEqual(fusion.verdict({"temporal_trace": 0.0}), ("Suspect", 50.0, CAVEAT_INCONCLUSIVE))
+        self.assertEqual(fusion.verdict({"content_generated": 0.0}), ("Suspect", 50.0, CAVEAT_INCONCLUSIVE))
 
     def test_missing_reading_is_neutral_and_disclosed(self):
-        fusion = fitted(temporal_trace=1.0, face_forgery=1.0)
-        self.assertEqual(fusion.probability({"temporal_trace": 1.0, "face_forgery": None}),
-                         fusion.probability({"temporal_trace": 1.0, "face_forgery": 0.0}))
-        self.assertEqual(fusion.verdict({"temporal_trace": -3.0, "face_forgery": None})[2], CAVEAT_NO_FACE)
-        self.assertEqual(fusion.verdict({"temporal_trace": None, "face_forgery": None})[0], "Suspect")
+        fusion = fitted(content_generated=1.0, face_forgery=1.0)
+        self.assertEqual(fusion.probability({"content_generated": 1.0, "face_forgery": None}),
+                         fusion.probability({"content_generated": 1.0, "face_forgery": 0.0}))
+        self.assertEqual(fusion.verdict({"content_generated": -3.0, "face_forgery": None})[2], CAVEAT_NO_FACE)
+        self.assertEqual(fusion.verdict({"content_generated": None, "face_forgery": None})[0], "Suspect")
 
     def test_one_anomalous_reading_cannot_give_near_certainty(self):
         fusion = fitted(face_forgery=1.0, scene_generated=1.0)
@@ -47,14 +47,14 @@ class FusionTests(unittest.TestCase):
         self.assertLess(fusion.probability({"face_forgery": 500.0, "scene_generated": -1.0}), 0.9)
 
     def test_weightless_detectors_do_not_run_and_bad_files_are_rejected(self):
-        self.assertEqual(fitted(temporal_trace=1.0, scene_generated=0.0).detectors, ("temporal_trace",))
+        self.assertEqual(fitted(content_generated=1.0, scene_generated=0.0).detectors, ("content_generated",))
         with self.assertRaises(ValueError):
             fitted(inventado=1.0)
         with self.assertRaises(ValueError):
-            fitted(temporal_trace=0.0)
+            fitted(content_generated=0.0)
         with self.assertRaises(FileNotFoundError):
             load(Path("no-existe.json"))
-        self.assertEqual(len(load().detectors), 4)                 # el ajuste vigente
+        self.assertEqual(load().detectors, DETECTORS)              # el ajuste vigente usa los cinco
 
 
 class FitTests(unittest.TestCase):
@@ -67,7 +67,7 @@ class FitTests(unittest.TestCase):
         with path.open("w", encoding="utf-8") as stream:
             stream.write(json.dumps({"file": "roto.mp4", "label": "Fake", "ok": False}) + "\n")
             for i, label in enumerate(self.y):
-                readings = {"temporal_trace": [float(self.rng.normal(separation * label, 1))],
+                readings = {"content_generated": [float(self.rng.normal(separation * label, 1))],
                             "face_forgery": [] if i % 9 == 0 else [float(self.rng.normal(separation * label, 1))],
                             "scene_generated": [float(self.rng.normal(-inverted * label, 1))]}
                 stream.write(json.dumps({"file": f"{i}.mp4", "label": "Fake" if label else "Real", "ok": True,
@@ -83,10 +83,10 @@ class FitTests(unittest.TestCase):
             self.assertGreater(summary["fusion"]["exactitud_concluyentes"], 0.88)
             fusion = load(Path(folder) / "fusion.json")
             # La señal invertida separaría, pero con peso negativo: queda fuera.
-            self.assertEqual(fusion.detectors, ("face_forgery", "temporal_trace"))
+            self.assertEqual(fusion.detectors, ("face_forgery", "content_generated"))
             # Producción calcula lo mismo que el ajuste.
             rows = F.load_rows(path)
-            keys = ["temporal_trace", "face_forgery", "scene_generated"]
+            keys = ["content_generated", "face_forgery", "scene_generated"]
             X = F.matrix(rows, keys)
             expected = F.Model(X, self.y).predict(X)
             for row, p in zip(rows, expected):

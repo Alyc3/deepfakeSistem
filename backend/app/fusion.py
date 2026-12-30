@@ -28,7 +28,7 @@ FUSION_PATH = Path(__file__).resolve().parent.parent / "models" / "fusion.json"
 
 FACE_DETECTORS = ("face_forgery", "face_synthesis")
 # Detectores que pueden participar, en el orden en que se informan.
-DETECTORS = ("face_forgery", "face_synthesis", "temporal_trace", "scene_generated")
+DETECTORS = ("face_forgery", "face_synthesis", "content_generated", "lip_sync", "scene_generated")
 # Lecturas por video de los detectores más lentos. Con 16 y 4 el acierto es el mismo
 # (diferencia de AUC −0,000, IC 95 % ±0,008, en 400 videos) y tardan un tercio más.
 FACE_FRAMES, SCENE_FRAMES = 12, 3
@@ -43,6 +43,11 @@ CAVEAT_INCONCLUSIVE = (
 CAVEAT_NO_FACE = (
     "No se detectó ningún rostro: el dictamen se apoya solo en el encuadre y no "
     "descarta una manipulación facial."
+)
+LIPS_APART = 1.5   # lectura de labios y voz desde la que se avisa al perito
+CAVEAT_LIPS = (
+    "Los labios no acompañan a la voz. Un doblaje, una voz en off o un audio "
+    "desplazado producen el mismo efecto: deben descartarse antes de concluir."
 )
 
 
@@ -72,9 +77,9 @@ def sigmoid(value: float) -> float:
 def video_signals(readings: dict) -> dict:
     """Una señal por detector a partir de sus lecturas (`{clave: [valor, …]}`).
 
-    Los detectores faciales entregan logits, y el temporal, su puntuación tipificada: se
-    promedian, como en sus artículos. La sonda de escena entrega probabilidades y se toma
-    su mediana. Sin lecturas, la señal es None.
+    Los detectores faciales entregan un logit por rostro y se promedian. Los de contenido
+    generado y de labios y voz dan una sola lectura. La sonda de escena entrega
+    probabilidades y se toma su mediana. Sin lecturas, la señal es None.
     """
     signals = {}
     for key in DETECTORS:

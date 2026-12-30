@@ -12,8 +12,8 @@ import time
 import cv2
 import numpy as np
 
-from app import explain, face_forgery_model, scene_model, temporal_trace_model
-from app.fusion import DETECTORS, FACE_DETECTORS, FACE_FRAMES, SCENE_FRAMES, logit, spread, video_signals
+from app import content_model, explain, face_forgery_model, lip_sync_model, scene_model
+from app.fusion import CAVEAT_LIPS, DETECTORS, FACE_DETECTORS, FACE_FRAMES, LIPS_APART, SCENE_FRAMES, logit, spread, video_signals
 from app.preprocessing import expand_box, largest_face
 
 logger = logging.getLogger("certiface.video")
@@ -26,7 +26,8 @@ def available_detectors() -> tuple[str, ...]:
     """Detectores cuyos pesos están en disco."""
     present = {
         **{key: face_forgery_model.available(key) for key in FACE_DETECTORS},
-        "temporal_trace": temporal_trace_model.available(),
+        "content_generated": content_model.available(),
+        "lip_sync": lip_sync_model.available(),
         "scene_generated": scene_model.available(),
     }
     return tuple(key for key in DETECTORS if present[key])
@@ -38,15 +39,16 @@ def preload(detectors) -> None:
         if key in FACE_DETECTORS:
             face_forgery_model.load(key)
         else:
-            {"temporal_trace": temporal_trace_model, "scene_generated": scene_model}[key].load()
+            {"content_generated": content_model, "lip_sync": lip_sync_model, "scene_generated": scene_model}[key].load()
 
 
-def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
+def measure(frames, clip, detectors, notify=None, keep=None, data=None) -> dict:
     """Lecturas crudas de cada detector.
 
-    frames: [(imagen, segundo)] repartidos por el video; clip: fotogramas
-    consecutivos del inicio, solo para el detector temporal. notify(etapa, actual,
-    total, segundo) informa del avance; las etapas son "face", "temporal" y "scene".
+    frames y clip son los de preprocessing.read_video: [(imagen, segundo)] y, solo para el
+    detector de contenido generado, (imágenes, segundo). data: el archivo de video, que el
+    detector de labios y voz necesita para oír el audio. notify(etapa, actual, total,
+    segundo) informa del avance; las etapas son "face", "content", "lips" y "scene".
     keep: dict donde guardar las activaciones con que se dibujan los mapas de calor.
 
     Devuelve `readings` {clave: [valor, …]}, `indices` {clave: [fotograma, …]},
@@ -62,16 +64,18 @@ def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
             faces.append({"index": i, "bbox": bbox, "side": round(min(found[0][2:])), "fraction": round(area, 4),
                           "landmarks": found[1]})
 
-    def record(key, picks, read, stage, before=0, overall=None):
+    def record(key, picks, read, stage, before=0, overall=None, source=frames):
         started, readings[key], indices[key] = time.perf_counter(), [], []
         for number, (i, item) in enumerate(picks, before + 1):
             if notify:
-                notify(stage, number, overall or len(picks), frames[i][1])
+                notify(stage, number, overall or len(picks), source[i][1])
             try:
                 value = read(i, item)
             except Exception:
                 logger.exception("Falló %s en el fotograma %d; se omite.", key, i + 1)
                 failed[key] = failed.get(key, 0) + 1
+                continue
+            if value is None:   # no había nada que leer (un video sin voz)
                 continue
             readings[key].append(value)
             indices[key].append(i)
@@ -93,8 +97,11 @@ def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
                 return value
             record(key, list(aligned.items()), read_face, "face", order * len(aligned), len(facial) * len(aligned))
 
-    if "temporal_trace" in detectors:
-        record("temporal_trace", [(0, clip)] if clip else [], lambda _i, images: temporal_trace_model.score(images), "temporal")
+    if "content_generated" in detectors:
+        record("content_generated", [(0, clip[0])] if clip else [], lambda _i, images: content_model.score(images), "content", source=[clip])
+
+    if "lip_sync" in detectors:
+        record("lip_sync", [(0, data)] if data else [], lambda _i, video: lip_sync_model.score(video), "lips", source=[(None, None)])
 
     if "scene_generated" in detectors:
         dominated = {f["index"] for f in faces if f["fraction"] > CONTEXT_FACE_MAX_FRACTION}
@@ -111,13 +118,15 @@ def measure(frames, clip, detectors, notify=None, keep=None) -> dict:
     return {"readings": readings, "indices": indices, "faces": faces, "seconds": seconds, "failed": failed}
 
 
-def predict(frames, clip, fusion, notify=None) -> dict:
+def predict(frames, clip, fusion, notify=None, data=None) -> dict:
     """Dictamen del video, con sus señales y mapas de calor."""
     keep = {}
-    measured = measure(frames, clip, fusion.detectors, notify, keep)
+    measured = measure(frames, clip, fusion.detectors, notify, keep, data)
     readings, indices = measured["readings"], measured["indices"]
     signals = video_signals(readings)
     label, confidence, caveat = fusion.verdict(signals)
+    if (signals.get("lip_sync") or 0) >= LIPS_APART and label != "Real":
+        caveat = " ".join(filter(None, (caveat, CAVEAT_LIPS)))
     lost = [key for key in measured["failed"] if not readings[key]]
     if lost:
         caveat = " ".join(filter(None, (caveat, f"No se pudo ejecutar: {', '.join(lost)}. El dictamen se emitió sin esa señal.")))

@@ -46,16 +46,14 @@ def find_videos(data: Path, limit: int | None):
 
 
 def measure_video(path: Path, detectors) -> dict:
-    from app.preprocessing import extract_clip, extract_frames
-    from app.temporal_trace_model import CLIP
+    from app.preprocessing import read_video
     from app.video_analysis import measure
 
     data = path.read_bytes()
-    frames = extract_frames(data)
+    frames, clip = read_video(data)
     if not frames:
         raise ValueError("Video sin fotogramas decodificables")
-    clip = extract_clip(data, CLIP) if "temporal_trace" in detectors else None
-    measured = measure(frames, clip, detectors)
+    measured = measure(frames, clip, detectors, data=data)
     if measured["failed"]:
         # Guardarlo como "sin señal" falsearía el ajuste y no se volvería a medir.
         raise RuntimeError(f"fallaron detectores (¿memoria?): {measured['failed']}")

@@ -34,12 +34,13 @@ RUN pip install --user -r requirements.txt
 
 # Pesos de los detectores desde sus fuentes oficiales (scripts/fetch_models.py), una capa
 # por detector. Van ANTES de copiar el código y sin models/fusion.json: ni un cambio en
-# app/ ni una recalibración vuelven a descargar los 8 GB. La caché de descargas se borra
+# app/ ni una recalibración vuelven a descargar los 7 GB. La caché de descargas se borra
 # en la misma capa.
 COPY --chown=user models/Sonda_De_Escena_Generada ./models/Sonda_De_Escena_Generada
 COPY --chown=user scripts/fetch_models.py ./scripts/fetch_models.py
 RUN python scripts/fetch_models.py scene_generated && rm -rf /home/user/.cache/huggingface
-RUN python scripts/fetch_models.py temporal_trace && rm -rf /home/user/.cache/huggingface
+RUN python scripts/fetch_models.py content_generated && rm -rf /home/user/.cache/huggingface
+RUN python scripts/fetch_models.py lip_sync
 RUN python scripts/fetch_models.py face_forgery && rm -rf /home/user/.cache/huggingface
 # TwinD pide cuenta de Hugging Face: el token llega como secreto del build y no queda en la imagen.
 RUN --mount=type=secret,id=hf_token,uid=1000 \

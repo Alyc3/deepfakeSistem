@@ -12,6 +12,8 @@ from app.fusion import spread
 
 logger = logging.getLogger("certiface.preprocessing")
 
+CLIP = 31   # fotogramas consecutivos de los que lee 8 el detector de contenido generado
+
 # Detector de rostros YuNet (DNN). OpenCV 5 eliminó el clásico
 # CascadeClassifier, así que la detección usa este modelo ONNX, que además es
 # bastante más robusto con poses y tamaños variados. La ruta es relativa a
@@ -72,32 +74,45 @@ def _to_pil(frame) -> Image.Image:
 
 
 def _read_at(cap, targets):
-    """[(índice, fotograma BGR)] de las posiciones pedidas y cuántos se leyeron.
+    """({índice: fotograma BGR} de las posiciones pedidas, cuántos se leyeron).
 
     grab() salta los fotogramas que no interesan; retrieve() solo convierte los pedidos.
     """
-    wanted, found, count = set(targets), [], 0
+    wanted, found, count = set(targets), {}, 0
     last = max(wanted, default=-1)
     while count <= last and cap.grab():
         if count in wanted:
             ok, frame = cap.retrieve()
             if not ok:
                 break
-            found.append((count, frame))
+            found[count] = frame
         count += 1
     return found, count
 
 
-def extract_frames(video_bytes: bytes, max_frames: int = 24):
-    """Extrae hasta max_frames fotogramas repartidos por TODO el video.
+def clip_indices(total: int) -> list[int]:
+    """Los 8 fotogramas que lee el detector de contenido generado: uno de cada cuatro desde el centro.
 
-    Devuelve una lista de tuplas (imagen PIL en RGB, segundo del video o None
-    si no hay fps); vacía si OpenCV no pudo abrir o decodificar el video.
+    El centro evita rótulos y fundidos de apertura. Un video corto se lee desde donde quepa.
+    """
+    if total <= 0:
+        return []
+    offsets = list(range(0, min(total, CLIP), 2))
+    offsets = [offsets[i] for i in np.round(np.linspace(0, len(offsets) - 1, 16)).astype(int)][::2]
+    start = max(0, min(total // 2, total - CLIP))
+    return [start + offset for offset in offsets]
 
-    La duración declarada no es fiable: los .webm de mensajería no la traen y
-    otros contenedores exageran. Si falta o no se alcanza, se cuentan los
-    fotogramas de verdad y se vuelve a muestrear, para no dictaminar mirando
-    solo el comienzo.
+
+def read_video(video_bytes: bytes, max_frames: int = 24):
+    """(fotogramas, tramo) del video, en una sola pasada.
+
+    fotogramas: hasta max_frames (imagen PIL en RGB, segundo o None si no hay fps), repartidos
+    por TODO el video. tramo: (8 imágenes, segundo) para el detector de contenido generado. Sin
+    nada decodificable, ([], None).
+
+    La duración declarada no es fiable: los .webm de mensajería no la traen y otros
+    contenedores exageran. Si falta o no se alcanza, se cuentan los fotogramas de verdad y se
+    vuelve a muestrear, para no dictaminar mirando solo el comienzo.
     """
     with _opened_video(video_bytes) as cap:
         if not cap.isOpened():
@@ -106,7 +121,7 @@ def extract_frames(video_bytes: bytes, max_frames: int = 24):
                 "Posible códec o contenedor no soportado.",
                 len(video_bytes),
             )
-            return []
+            return [], None
 
         declared = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -116,25 +131,27 @@ def extract_frames(video_bytes: bytes, max_frames: int = 24):
             int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), fps, declared,
         )
 
-        found, read = _read_at(cap, spread(declared, max_frames)) if declared > 0 else ([], 0)
-        if declared <= 0 or len(found) < min(declared, max_frames):
+        def sample(total):
+            spaced, clip = spread(total, max_frames), clip_indices(total)
+            found, read = _read_at(cap, {*spaced, *clip})
+            return spaced, clip, found, read, len(found) == len({*spaced, *clip})
+
+        spaced, clip, found, read, complete = sample(max(declared, 0))
+        if declared <= 0 or not complete:
             if declared <= 0:
                 while cap.grab():
                     read += 1
             if read and cap.set(cv2.CAP_PROP_POS_FRAMES, 0):
-                found, _ = _read_at(cap, spread(read, max_frames))
+                spaced, clip, found, _, _ = sample(read)
 
         if not found:
             logger.error(
                 "El video se abrió pero no se pudo decodificar ningún fotograma "
                 "(leídos %d). Códec de video probablemente no soportado.", read,
             )
-        else:
-            logger.info("Extraídos %d fotogramas, del %d al %d", len(found), found[0][0], found[-1][0])
-        return [(_to_pil(frame), round(index / fps, 1) if fps > 0 else None) for index, frame in found]
+        images = {index: _to_pil(frame) for index, frame in found.items()}
 
-
-def extract_clip(video_bytes: bytes, count: int = 31) -> list[Image.Image]:
-    """Primeros `count` fotogramas CONSECUTIVOS (los pide el detector temporal)."""
-    with _opened_video(video_bytes) as cap:
-        return [_to_pil(frame) for _, frame in _read_at(cap, range(count))[0]] if cap.isOpened() else []
+        def second(index):
+            return round(index / fps, 1) if fps > 0 else None
+        span = [i for i in clip if i in images]
+        return [(images[i], second(i)) for i in spaced if i in images], ([images[i] for i in span], second(span[0])) if span else None

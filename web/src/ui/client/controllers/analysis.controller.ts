@@ -58,7 +58,7 @@ async function analyze(): Promise<void> {
   }
 
   addLog("Enviado al motor forense");
-  startPending("Análisis en curso: extracción, rostros, primer segundo y encuadre");
+  startPending("Análisis en curso: extracción, rostros, ritmo del video y encuadre");
 
   const sessionToken = lab().identity.current()?.id;
   const started = performance.now();
